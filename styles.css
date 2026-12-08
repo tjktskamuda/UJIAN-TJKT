@@ -713,3 +713,8 @@ body.net-paused .ex-main,body.net-paused .ex-bar{filter:blur(10px);pointer-event
 #view-exam.view-enter{animation:none}
 #view-exam.view-enter .ex-main{animation:lg-rise .55s var(--ease-out) both}
 .q-no{white-space:nowrap}
+
+/* Bank Soal: bar aksi massal */
+.bulk-bar{position:sticky;top:8px;z-index:5;border-color:var(--brand);background:var(--brand-50);padding:10px 12px;margin-bottom:12px}
+.bk-allpage{margin-bottom:10px;font-weight:600}
+.q-item .bk-pick{margin-right:2px}

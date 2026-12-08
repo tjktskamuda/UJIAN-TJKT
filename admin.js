@@ -401,6 +401,7 @@
   /* ---------- Bank Soal ---------- */
   RENDER.bank = function (c) {
     var st = A.st.bank = Object.assign({ page: 1, q: '', mapelId: '', kelasId: '', kategori: '', status: '', type: '' }, A.st.bank || {});
+    st.sel = {}; st.selAll = false;
     c.innerHTML = head('Bank Soal', 'Cari, filter, edit, pratinjau, dan aktifkan/nonaktifkan soal.',
       '<button class="btn btn-outline" id="bk-imp">' + icon('upload') + 'Import</button><button class="btn btn-primary" id="bk-add">' + icon('plus') + 'Tambah Soal</button>') +
       '<div class="card toolbar">' +
@@ -410,7 +411,8 @@
       '<div class="field"><label>Kategori</label><select class="select" id="bk-kat">' + opts(A.refs.kategori.map(function (k) { return { k: k }; }), 'k', 'k', st.kategori, 'Semua kategori') + '</select></div>' +
       '<div class="field"><label>Tipe</label><select class="select" id="bk-type">' + opts([{ v: 'PG', l: 'Pilihan Ganda' }, { v: 'PG_GAMBAR', l: 'PG Bergambar' }, { v: 'BS', l: 'Benar/Salah' }], 'v', 'l', st.type, 'Semua tipe') + '</select></div>' +
       '<div class="field"><label>Status</label><select class="select" id="bk-status">' + opts([{ v: 'AKTIF', l: 'Aktif' }, { v: 'NONAKTIF', l: 'Nonaktif' }], 'v', 'l', st.status, 'Semua status') + '</select></div>' +
-      '</div><section class="card" id="bk-list"><div class="empty"><span class="spin"></span></div></section>';
+      '</div><div class="card bulk-bar" id="bk-bulk" hidden></div>' +
+      '<section class="card" id="bk-list"><div class="empty"><span class="spin"></span></div></section>';
     $('#bk-add').addEventListener('click', function () { questionForm(null); });
     $('#bk-imp').addEventListener('click', function () { navigate('import'); });
     var reload = function () { st.page = 1; loadBank(); };
@@ -419,6 +421,8 @@
       $(p[0]).addEventListener('change', function () { st[p[1]] = this.value; reload(); });
     });
     $('#bk-list').addEventListener('click', bankActions);
+    $('#bk-list').addEventListener('change', bankSelChange);
+    $('#bk-bulk').addEventListener('click', bankBulkClick);
     return loadBank();
   };
   function loadBank() {
@@ -426,11 +430,11 @@
     if (!box) return;
     box.innerHTML = '<div class="empty"><span class="spin"></span><div>Mengambil data...</div></div>';
     return call('getQuestionBank', { page: st.page, pageSize: 20, q: st.q, mapelId: st.mapelId, kelasId: st.kelasId, kategori: st.kategori, status: st.status, type: st.type }).then(function (r) {
-      A.st.bank.items = r.items;
-      if (!r.items.length) { box.innerHTML = emptyState('Tidak ada soal yang cocok dengan filter.', 'book'); return; }
-      box.innerHTML = r.items.map(function (q) {
+      A.st.bank.items = r.items; st.total = r.total; st.sel = {}; st.selAll = false;
+      if (!r.items.length) { box.innerHTML = emptyState('Tidak ada soal yang cocok dengan filter.', 'book'); refreshBulk(); return; }
+      box.innerHTML = '<label class="check bk-allpage"><input type="checkbox" id="bk-all">Pilih semua di halaman ini (' + r.items.length + ')</label>' + r.items.map(function (q) {
         var img = U.safeImg(q.img);
-        return '<div class="q-item" data-id="' + esc(q.id) + '"><div class="row wrap"><span class="chip chip-brand">' + esc(q.id) + '</span><span class="chip">' + esc(q.typeLabel) + '</span>' +
+        return '<div class="q-item" data-id="' + esc(q.id) + '"><div class="row wrap"><label class="check bk-pick"><input type="checkbox" class="bk-chk" value="' + esc(q.id) + '"></label><span class="chip chip-brand">' + esc(q.id) + '</span><span class="chip">' + esc(q.typeLabel) + '</span>' +
           (q.kat ? '<span class="chip">' + esc(q.kat) + '</span>' : '') + statusChip(q.status) +
           '<span class="tiny muted">' + esc(mapelName(q.mapelId)) + ' · ' + esc(kelasNames(q.kelasIds)) + ' · bobot ' + esc(q.bobot) + '</span></div>' +
           '<div class="row" style="align-items:flex-start">' + (img ? '<img class="q-thumb" src="' + esc(img) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') +
@@ -444,6 +448,7 @@
           '<button class="btn btn-ghost btn-sm" data-q="del" style="color:var(--danger)">' + icon('trash') + 'Hapus</button></div></div>';
       }).join('') + pager(r.page, r.pages, r.total);
       bindPager(box, function (p) { st.page = p; loadBank(); window.scrollTo(0, 0); });
+      refreshBulk();
     }).catch(function (e) { showErr(e); box.innerHTML = emptyState('Gagal memuat bank soal.', 'alert'); });
   }
   function bankActions(ev) {
@@ -467,6 +472,118 @@
         call('deleteQuestion', id).then(function () { hide(); toast('Soal dihapus.', 'ok'); dirty(); loadBank(); }, function (e) { hide(); showErr(e); });
       });
     }
+  }
+  /* ---------- Bank Soal: aksi massal ---------- */
+  function bankFilter() {
+    var st = A.st.bank || {};
+    return { q: st.q, mapelId: st.mapelId, kelasId: st.kelasId, kategori: st.kategori, status: st.status, type: st.type };
+  }
+  function bulkCount() {
+    var st = A.st.bank || {};
+    return st.selAll ? (st.total || 0) : Object.keys(st.sel || {}).length;
+  }
+  function bulkSel() {
+    var st = A.st.bank || {};
+    if (st.selAll) return { all: true, filter: bankFilter(), expect: st.total };
+    return { ids: Object.keys(st.sel || {}) };
+  }
+  function bankSelChange(ev) {
+    var st = A.st.bank, t = ev.target;
+    if (t.id === 'bk-all') {
+      st.selAll = false;
+      $$('#bk-list .bk-chk').forEach(function (c) { c.checked = t.checked; if (t.checked) st.sel[c.value] = true; else delete st.sel[c.value]; });
+      refreshBulk();
+    } else if (t.classList && t.classList.contains('bk-chk')) {
+      st.selAll = false;
+      if (t.checked) st.sel[t.value] = true; else delete st.sel[t.value];
+      var all = $('#bk-all'); if (all) all.checked = $$('#bk-list .bk-chk').every(function (c) { return c.checked; });
+      refreshBulk();
+    }
+  }
+  function refreshBulk() {
+    var st = A.st.bank, bar = $('#bk-bulk'); if (!bar) return;
+    var n = bulkCount();
+    if (!n) { bar.hidden = true; bar.innerHTML = ''; return; }
+    bar.hidden = false;
+    var pageN = (st.items || []).length, total = st.total || 0;
+    var info = st.selAll ? '<b>' + total + '</b> soal (semua sesuai filter) dipilih' : '<b>' + n + '</b> soal dipilih';
+    var selAllLink = (!st.selAll && total > pageN && n === pageN)
+      ? '<button class="btn btn-ghost btn-sm" data-bulk="selall">Pilih semua ' + total + ' soal sesuai filter</button>' : '';
+    bar.innerHTML = '<div class="row wrap" style="align-items:center;gap:8px">' +
+      '<span>' + info + '</span>' + selAllLink + '<span style="flex:1;min-width:12px"></span>' +
+      '<button class="btn btn-outline btn-sm" data-bulk="kelas">' + icon('users') + 'Ubah Kelas</button>' +
+      '<button class="btn btn-outline btn-sm" data-bulk="aktif">' + icon('power') + 'Aktifkan</button>' +
+      '<button class="btn btn-outline btn-sm" data-bulk="nonaktif">' + icon('power') + 'Nonaktifkan</button>' +
+      '<button class="btn btn-ghost btn-sm" data-bulk="hapus" style="color:var(--danger)">' + icon('trash') + 'Hapus</button>' +
+      '<button class="btn btn-ghost btn-sm" data-bulk="batal">Batal pilih</button></div>';
+  }
+  function bankBulkClick(ev) {
+    var b = ev.target.closest('[data-bulk]'); if (!b) return;
+    var st = A.st.bank, act = b.getAttribute('data-bulk');
+    if (act === 'batal') { st.sel = {}; st.selAll = false; $$('#bk-list .bk-chk, #bk-all').forEach(function (c) { c.checked = false; }); refreshBulk(); return; }
+    if (act === 'selall') { st.selAll = true; refreshBulk(); return; }
+    if (!bulkCount()) { toast('Pilih minimal satu soal.', 'warn'); return; }
+    if (act === 'kelas') return ubahKelasModal();
+    if (act === 'aktif' || act === 'nonaktif') {
+      var status = act === 'aktif' ? 'AKTIF' : 'NONAKTIF';
+      var hide = U.loading('Memperbarui status...');
+      call('setQuestionsStatus', bulkSel(), status).then(function (r) {
+        hide(); toast(r.updated + ' soal di' + (status === 'AKTIF' ? 'aktifkan' : 'nonaktifkan') + '.', 'ok'); dirty(); loadBank();
+      }, function (e) { hide(); showErr(e); });
+      return;
+    }
+    if (act === 'hapus') {
+      var n = bulkCount();
+      U.confirm('Hapus ' + n + ' soal?', '<p><b>' + n + '</b> soal terpilih akan dihapus permanen dari bank soal.</p><p class="small muted mt-1">Soal yang sedang dipakai pada sesi ujian aktif akan dilewati otomatis. Tips: gunakan "Nonaktifkan" bila soal pernah dipakai.</p>', 'Hapus', 'danger').then(function (ok) {
+        if (!ok) return;
+        var hide = U.loading('Menghapus soal...');
+        call('deleteQuestions', bulkSel()).then(function (r) {
+          hide(); dirty();
+          var msg = r.deleted + ' soal dihapus';
+          if (r.skipped) msg += ', ' + r.skipped + ' dilewati (sedang dikerjakan' + (r.studentNames && r.studentNames.length ? ': ' + r.studentNames.join(', ') + (r.students > r.studentNames.length ? ', …' : '') : '') + ')';
+          toast(msg + '.', r.skipped ? 'warn' : 'ok'); loadBank();
+        }, function (e) { hide(); showErr(e); });
+      });
+      return;
+    }
+  }
+  function ubahKelasModal() {
+    var n = bulkCount();
+    var kelasChecks = '<label class="check"><input type="checkbox" name="uk-kelas" value="ALL">Semua kelas</label>' +
+      A.refs.kelas.map(function (k) { return '<label class="check"><input type="checkbox" name="uk-kelas" value="' + esc(k.id) + '">' + esc(k.nama) + '</label>'; }).join('');
+    var body = '<form class="stack" id="ukf" novalidate>' +
+      '<p class="small muted">Berlaku untuk <b>' + n + '</b> soal terpilih.</p>' +
+      '<div class="field"><label>Aksi</label><div class="stack" style="gap:6px">' +
+      '<label class="check"><input type="radio" name="uk-mode" value="ADD" checked>Tambahkan ke kelas terpilih (soal tetap dipakai di kelas lama)</label>' +
+      '<label class="check"><input type="radio" name="uk-mode" value="SET">Pindahkan ke kelas terpilih (ganti seluruh kelas lama)</label>' +
+      '<label class="check"><input type="radio" name="uk-mode" value="REMOVE">Lepas dari kelas terpilih</label>' +
+      '</div></div>' +
+      '<div class="field"><label>Kelas</label><div class="check-grid" id="uk-kelas">' + kelasChecks + '</div></div></form>';
+    U.modal({
+      title: 'Ubah Kelas Massal', size: 'lg', body: body,
+      actions: [{ label: 'Batal', cls: 'btn-outline', value: false }, { label: 'Terapkan', cls: 'btn-primary', value: true, busyText: 'Menerapkan...' }],
+      onOpen: function (w) {
+        $('#uk-kelas', w).addEventListener('change', function (ev) {
+          var t = ev.target;
+          if (t.value === 'ALL' && t.checked) $$('#uk-kelas input', w).forEach(function (i) { if (i.value !== 'ALL') i.checked = false; });
+          else if (t.checked) { var a = $('#uk-kelas input[value="ALL"]', w); if (a) a.checked = false; }
+        });
+      },
+      onAction: function (v, w) {
+        var m = $('input[name="uk-mode"]:checked', w);
+        var mode = m ? m.value : 'ADD';
+        var kel = $$('#uk-kelas input:checked', w).map(function (i) { return i.value; });
+        if (!kel.length) throw new Error('Pilih minimal satu kelas.');
+        if (mode === 'REMOVE' && kel.indexOf('ALL') >= 0) throw new Error('Untuk "Lepas", pilih kelas tertentu, bukan Semua kelas.');
+        return call('setQuestionsKelas', bulkSel(), mode, kel).then(function (r) {
+          var verb = { ADD: 'ditambahkan ke', SET: 'dipindahkan ke', REMOVE: 'dilepas dari' }[r.mode] || 'diubah';
+          var msg = r.updated + ' soal ' + verb + ' ' + r.kelas;
+          if (r.unchanged) msg += ' (' + r.unchanged + ' sudah sesuai)';
+          if (r.skipped) msg += ', ' + r.skipped + ' dilewati';
+          toast(msg + '.', 'ok'); dirty(); loadBank();
+        });
+      }
+    });
   }
   function previewQuestion(q) {
     var img = U.safeImg(q.img);
