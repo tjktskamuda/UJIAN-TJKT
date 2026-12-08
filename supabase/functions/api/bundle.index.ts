@@ -796,6 +796,39 @@ export function registerAll(api) {
       (!kat.length || kat.indexOf(q.kat.toUpperCase()) >= 0)).length;
   });
 
+  /* ---------- Upload gambar soal → Supabase Storage (bucket publik) ---------- */
+  const IMG_BUCKET = 'bank-soal';
+  const IMG_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+  const IMG_MAX_BYTES = 2 * 1024 * 1024;
+  const uploadImage = (token, file) => adminApi_(token, async () => {
+    file = file || {};
+    const mime = String(file.mimeType || '').toLowerCase();
+    if (!IMG_TYPES[mime]) throw new AppError('Format gambar harus PNG, JPG, GIF, atau WEBP.', 'VALIDATION');
+    const b64 = String(file.base64 || '').replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+    if (!b64) throw new AppError('File gambar kosong.', 'VALIDATION');
+    let bytes;
+    try { const bin = atob(b64); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); }
+    catch (e) { throw new AppError('Data gambar tidak valid.', 'VALIDATION'); }
+    if (!bytes.length) throw new AppError('File gambar kosong.', 'VALIDATION');
+    if (bytes.length > IMG_MAX_BYTES) throw new AppError('Ukuran gambar maksimal 2 MB.', 'VALIDATION');
+    const safe = (String(file.name || '').toLowerCase().replace(/\.[^.]*$/, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'gambar');
+    const path = Date.now() + '-' + randomCode_(6) + '-' + safe + '.' + IMG_TYPES[mime];
+    const base = String(env.SUPABASE_URL || '').replace(/\/+$/, '');
+    const key = env.SUPABASE_SERVICE_ROLE_KEY;
+    const res = await fetch(base + '/storage/v1/object/' + IMG_BUCKET + '/' + encodeURIComponent(path), {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, apikey: key, 'Content-Type': mime, 'x-upsert': 'true', 'cache-control': 'public, max-age=31536000' },
+      body: bytes
+    });
+    if (!(res.status >= 200 && res.status < 300)) {
+      let msg = ''; try { msg = (await res.text()).slice(0, 200); } catch (e) { /* abaikan */ }
+      if (/Bucket not found/i.test(msg)) throw new AppError('Bucket penyimpanan "' + IMG_BUCKET + '" belum dibuat di Supabase.', 'STORAGE');
+      throw new AppError('Gagal menyimpan gambar ke penyimpanan (' + res.status + ').', 'STORAGE');
+    }
+    await logActivity_('ADMIN', 'UPLOAD_GAMBAR', path);
+    return { url: base + '/storage/v1/object/public/' + IMG_BUCKET + '/' + path, path: path };
+  });
+
   /* ============================================================ Exam engine */
   function normTampilan_(v) {
     const s = String(v || '').trim().toUpperCase();
@@ -1809,7 +1842,7 @@ export function registerAll(api) {
   /* ============================================================ Daftar dispatch */
   api.register({
     // bank soal
-    getQuestionBank, saveQuestion, deleteQuestion, deleteQuestions, setQuestionsStatus, setQuestionsKelas, setQuestionStatus, getBankCount,
+    getQuestionBank, saveQuestion, deleteQuestion, deleteQuestions, setQuestionsStatus, setQuestionsKelas, setQuestionStatus, getBankCount, uploadImage,
     // siswa (alur ujian)
     getStudentBootstrap, getSubjects, getClasses, getActiveExams, startExam, getExamSession, resumeExam, getQuestion, saveAnswersBatch, saveAnswer, submitExam, getStudentResult, calculateResult, logViolation, runAutoClose,
     // admin data

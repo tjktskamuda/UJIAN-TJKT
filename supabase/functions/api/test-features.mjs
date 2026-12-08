@@ -112,5 +112,21 @@ const D = r => { if (!r.ok) throw new Error('gagal: ' + r.code + ' ' + r.msg); r
   r = D(await call('saveSettings', token, { KKM: '80', APP_NAME: 'UJIAN SMKN1' }));
   ok(r.appName === 'UJIAN SMKN1', 'saveSettings: nama app berubah');
 
+  // ---- upload gambar → Supabase Storage (mock globalThis.fetch) ----
+  const PNG1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+  const realFetch = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (u, opt) => { captured = { u: String(u), opt }; return { status: 200, ok: true, text: async () => '' }; };
+  try {
+    r = D(await call('uploadImage', token, { name: 'Soal 1 (A).png', mimeType: 'image/png', base64: PNG1 }));
+    ok(/\/storage\/v1\/object\/public\/bank-soal\/\d+-\w{6}-soal-1-a\.png$/.test(r.url), 'uploadImage: URL publik bucket benar');
+    ok(captured && /\/storage\/v1\/object\/bank-soal\//.test(captured.u) && captured.opt.method === 'POST' && captured.opt.body instanceof Uint8Array, 'uploadImage: POST bytes ke Storage API');
+    ok(captured.opt.headers['Content-Type'] === 'image/png' && /^Bearer /.test(captured.opt.headers.Authorization), 'uploadImage: header mime + service key');
+    let bad = await call('uploadImage', token, { name: 'x.txt', mimeType: 'text/plain', base64: PNG1 });
+    ok(!bad.ok && bad.code === 'VALIDATION', 'uploadImage: tipe non-gambar ditolak');
+    let noauth = await call('uploadImage', 'token-palsu', { name: 'a.png', mimeType: 'image/png', base64: PNG1 });
+    ok(!noauth.ok && noauth.code === 'AUTH', 'uploadImage: token palsu ditolak (AUTH)');
+  } finally { globalThis.fetch = realFetch; }
+
   console.log('\nSEMUA ' + n + ' UJI FITUR LULUS');
 })().catch(e => { console.error('GAGAL:', e && e.stack ? e.stack : e); process.exit(1); });

@@ -31,7 +31,6 @@
      (Apps Script tidak melayani OPTIONS). Balasan: {ok, data} | {ok:false, code, msg}. */
   var CONF = window.APP_CONFIG || {};
   U.apiUrl = String(CONF.API_URL || '').trim();
-  U.uploadUrl = String(CONF.UPLOAD_URL || '').trim();
   U.apiReady = /^https?:\/\/\S+$/.test(U.apiUrl) && !/GANTI|XXXX/i.test(U.apiUrl);
   /** URL folder frontend (mis. https://akun.github.io/repo/). */
   U.frontUrl = function () { return location.href.replace(/[?#].*$/, '').replace(/[^\/]*$/, ''); };
@@ -50,10 +49,9 @@
         if (code === 'NETWORK') emitNet(false, e);
         reject(e);
       }
-      var toUpload = fn === 'uploadImage';
-      var url = toUpload ? U.uploadUrl : U.apiUrl;                 // upload gambar → Apps Script (Drive); lainnya → Edge Function
-      var ready = toUpload ? (/^https?:\/\/\S+$/.test(U.uploadUrl) && !/GANTI|XXXX/i.test(U.uploadUrl)) : U.apiReady;
-      if (!ready) { fail('NO_API', toUpload ? 'Alamat upload gambar (UPLOAD_URL) belum diatur di config.js. Hubungi admin.' : 'Alamat server (API_URL) belum diatur di config.js. Hubungi admin.'); return; }
+      var url = U.apiUrl;                                         // semua panggilan (termasuk uploadImage) → Edge Function Supabase
+      var ready = U.apiReady;
+      if (!ready) { fail('NO_API', 'Alamat server (API_URL) belum diatur di config.js. Hubungi admin.'); return; }
       var ctrl = window.AbortController ? new AbortController() : null;
       var job = { abort: function () { if (ctrl) ctrl.abort(); fail('NETWORK', 'Permintaan dibatalkan (koneksi terputus).'); } };
       if (track) track.push(job);
