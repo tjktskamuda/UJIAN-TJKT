@@ -287,14 +287,24 @@ export function registerAll(api) {
   const publicExam_ = ex => ({ id: ex.id, nama: ex.nama, mapelId: ex.mapelId, kelasIds: ex.kelasIds, jumlah: ex.jumlah, durasi: ex.durasi, mode: ex.mode });
   async function buildStudentBootstrap_() {
     const now = Date.now();
-    const exams = (await allExams_()).filter(ex => isExamOpen_(ex, now));
+    // Baca tabel-tabel referensi secara paralel (bukan berurutan) agar loading cepat.
+    const [allEx, kelasRows, mapelRows, siswaRows] = await Promise.all([
+      allExams_(), activeKelas_(), activeMapel_(), rosterAll_()
+    ]);
+    const exams = allEx.filter(ex => isExamOpen_(ex, now));
     const mapelIds = {}; exams.forEach(ex => { mapelIds[ex.mapelId] = true; });
-    const classes = (await activeKelas_()).map(k => ({ id: k.Kelas_ID, nama: k.Nama_Kelas }));
-    const used = classes.filter(k => exams.some(ex => idsMatch_(ex.kelasIds, k.id))).map(k => k.id);
+    const classes = kelasRows.map(k => ({ id: k.Kelas_ID, nama: k.Nama_Kelas }));
+    const usedSet = {}; classes.forEach(k => { if (exams.some(ex => idsMatch_(ex.kelasIds, k.id))) usedSet[k.id] = true; });
+    const students = {};
+    siswaRows.forEach(s => {
+      if (!usedSet[s.Kelas_ID] || !isActive_(s)) return;
+      (students[s.Kelas_ID] = students[s.Kelas_ID] || []).push([String(s.Siswa_ID), String(s.Nama_Siswa)]);
+    });
+    Object.keys(students).forEach(k => students[k].sort((a, b) => a[1].localeCompare(b[1], 'id', { sensitivity: 'base' })));
     return {
       config: getPublicConfig_(),
-      subjects: (await activeMapel_()).filter(m => mapelIds[m.Mapel_ID]).map(m => ({ id: m.Mapel_ID, nama: m.Nama_Mapel })),
-      classes, exams: exams.map(publicExam_), students: await rosterForClasses_(used), serverNow: now
+      subjects: mapelRows.filter(m => mapelIds[m.Mapel_ID]).map(m => ({ id: m.Mapel_ID, nama: m.Nama_Mapel })),
+      classes, exams: exams.map(publicExam_), students, serverNow: now
     };
   }
   const getStudentBootstrap = () => respond_(() => buildStudentBootstrap_(), 'student');
@@ -725,21 +735,29 @@ export function registerAll(api) {
   /* ============================================================ AdminData */
   function examAdminView_(ex) { return Object.assign({}, ex, { mulaiStr: ex.mulai ? fmt_(ex.mulai, "yyyy-MM-dd'T'HH:mm") : '', selesaiStr: ex.selesai ? fmt_(ex.selesai, "yyyy-MM-dd'T'HH:mm") : '', open: isExamOpen_(ex, Date.now()), kategoriStr: ex.kategori.join(', ') }); }
   const getAdminRefs = (token) => adminApi_(token, async () => {
+    // Pembacaan paralel: kategori (BANK), siswa, mapel, kelas, ujian.
+    const [bankCols, siswa, mapelRows, kelasRows, exams] = await Promise.all([
+      readColumns_(SHEET.BANK, ['Soal_ID', 'Kategori']), rosterAll_(),
+      cachedObjects_(SHEET.MAPEL), cachedObjects_(SHEET.KELAS), allExams_()
+    ]);
     const kat = {};
-    (await readColumns_(SHEET.BANK, ['Soal_ID', 'Kategori'])).forEach(r => { if (r.Kategori) kat[String(r.Kategori)] = true; });
-    const siswa = await rosterAll_();
+    bankCols.forEach(r => { if (r.Kategori) kat[String(r.Kategori)] = true; });
     return {
-      mapel: (await cachedObjects_(SHEET.MAPEL)).map(m => ({ id: m.Mapel_ID, nama: m.Nama_Mapel, kode: m.Kode_Mapel, status: String(m.Status || 'AKTIF').toUpperCase() })),
-      kelas: (await cachedObjects_(SHEET.KELAS)).map(k => ({ id: k.Kelas_ID, nama: k.Nama_Kelas, jurusan: k.Jurusan, tingkat: k.Tingkat, status: String(k.Status || 'AKTIF').toUpperCase() })),
-      ujian: (await allExams_()).map(examAdminView_), kategori: Object.keys(kat).sort(), config: configMap_(),
+      mapel: mapelRows.map(m => ({ id: m.Mapel_ID, nama: m.Nama_Mapel, kode: m.Kode_Mapel, status: String(m.Status || 'AKTIF').toUpperCase() })),
+      kelas: kelasRows.map(k => ({ id: k.Kelas_ID, nama: k.Nama_Kelas, jurusan: k.Jurusan, tingkat: k.Tingkat, status: String(k.Status || 'AKTIF').toUpperCase() })),
+      ujian: exams.map(examAdminView_), kategori: Object.keys(kat).sort(), config: configMap_(),
       siswaCount: siswa.reduce((m, s) => { m[s.Kelas_ID] = (m[s.Kelas_ID] || 0) + 1; return m; }, {}), appUrl: env.APP_PUBLIC_URL || ''
     };
   });
   const getDashboard = (token) => adminApi_(token, async () => {
     const now = Date.now();
     const today = fmt_(new Date(), 'yyyy-MM-dd');
-    const peserta = await readColumns_(SHEET.PESERTA, ['Session_ID', 'Ujian_ID', 'Start_Time', 'Status', 'Score', 'Deadline']);
-    const exams = await allExams_();
+    // Pembacaan paralel semua sumber dashboard yang independen.
+    const [peserta, exams, bankCols, mapelRows, logsRaw, defPw] = await Promise.all([
+      readColumns_(SHEET.PESERTA, ['Session_ID', 'Ujian_ID', 'Start_Time', 'Status', 'Score', 'Deadline']),
+      allExams_(), readColumns_(SHEET.BANK, ['Soal_ID']), cachedObjects_(SHEET.MAPEL),
+      readLast_(SHEET.LOG, 10).catch(() => []), props_.get('ADMIN_DEFAULT_PW').catch(() => null)
+    ]);
     const finished = peserta.filter(p => isFinal_(String(p.Status)));
     const scores = finished.map(p => num_(p.Score, 0));
     const avg = scores.length ? round2_(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
@@ -748,16 +766,15 @@ export function registerAll(api) {
     const days = [];
     for (let i = 6; i >= 0; i--) { const d = new Date(now - i * 86400000); days.push({ key: fmt_(d, 'yyyy-MM-dd'), label: fmt_(d, 'dd/MM'), n: 0 }); }
     peserta.forEach(p => { const d = days.find(x => x.key === fmt_(p.Start_Time, 'yyyy-MM-dd')); if (d) d.n++; });
-    const bankCount = (await readColumns_(SHEET.BANK, ['Soal_ID'])).length;
+    const bankCount = bankCols.length;
     const running = peserta.filter(p => !isFinal_(String(p.Status)) && toMs_(p.Deadline) > now);
     const activeExams = exams.filter(e => isExamOpen_(e, now)).map(e => ({ id: e.id, nama: e.nama, mode: e.mode, durasi: e.durasi, jumlah: e.jumlah, berjalan: running.filter(p => p.Ujian_ID === e.id).length, selesai: finished.filter(p => p.Ujian_ID === e.id).length }));
-    let logs = [];
-    try { logs = (await readLast_(SHEET.LOG, 10)).map(r => ({ t: fmt_(r.Timestamp, 'dd/MM HH:mm'), aktor: r.Aktor, aksi: r.Aksi, detail: r.Detail })); } catch (e) { logs = []; }
+    const logs = (logsRaw || []).map(r => ({ t: fmt_(r.Timestamp, 'dd/MM HH:mm'), aktor: r.Aktor, aksi: r.Aksi, detail: r.Detail }));
     return {
-      totalPeserta: peserta.length, totalUjian: exams.length, totalMapel: (await cachedObjects_(SHEET.MAPEL)).length, totalSoal: bankCount,
+      totalPeserta: peserta.length, totalUjian: exams.length, totalMapel: mapelRows.length, totalSoal: bankCount,
       pesertaHariIni: peserta.filter(p => fmt_(p.Start_Time, 'yyyy-MM-dd') === today).length, ujianAktif: activeExams.length, ujianSelesai: finished.length, sedangMengerjakan: running.length,
       rataRata: avg, kkm: cfgNum_('KKM', 75), lulus: scores.filter(s => s >= cfgNum_('KKM', 75)).length,
-      distribusi: buckets.map(b => ({ label: b.label, n: b.n })), harian: days, activeExams, logs, defaultPassword: (await props_.get('ADMIN_DEFAULT_PW')) === 'TRUE'
+      distribusi: buckets.map(b => ({ label: b.label, n: b.n })), harian: days, activeExams, logs, defaultPassword: defPw === 'TRUE'
     };
   });
   async function examDataFromInput_(d, refs) {

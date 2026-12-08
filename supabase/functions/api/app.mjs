@@ -63,6 +63,13 @@ const STATUS_LABEL = { STARTED: 'Dimulai', IN_PROGRESS: 'Mengerjakan', SUBMITTED
 const GRACE_MS = 90 * 1000, PAUSE_MIN_MS = 5 * 1000, AUTO_RESUME_MIN_MS = 2 * 60 * 1000, SEEN_DB_EVERY_S = 120;
 
 const DB_PAGE = 1000, DB_CHUNK = 400;
+
+/* Cache lintas-permintaan untuk tabel referensi yang jarang berubah. Bertahan di
+   isolate yang hangat sehingga pembacaan berulang (CONFIG/MAPEL/KELAS/SISWA/UJIAN)
+   tidak memukul database tiap permintaan. Dibatasi TTL dan di-invalidasi saat tulis. */
+const XCACHE = new Map();
+const XCACHE_TTL_MS = 15000;
+const XCACHEABLE = { CONFIG: 1, MAPEL: 1, KELAS: 1, SISWA: 1, UJIAN: 1 };
 const DB_DATES = {
   MAPEL: ['Created_At'], KELAS: ['Created_At'], SISWA: ['Created_At', 'Updated_At'], BANK_SOAL: ['Created_At', 'Updated_At'],
   UJIAN: ['Tanggal_Mulai', 'Tanggal_Selesai', 'Created_At'],
@@ -244,8 +251,14 @@ export function makeApi({ env, fetch }) {
   }
   async function readObjects_(name) {
     if (_objs[name]) return _objs[name];
+    if (XCACHEABLE[name]) {
+      const c = XCACHE.get(name);
+      if (c && Date.now() - c.t < XCACHE_TTL_MS) { _objs[name] = c.data; return c.data; }
+    }
     const out = (await fetchAll_(name)).map(r => fromDb_(name, r));
-    _objs[name] = out; return out;
+    _objs[name] = out;
+    if (XCACHEABLE[name]) XCACHE.set(name, { t: Date.now(), data: out });
+    return out;
   }
   async function readColumns_(name, cols, query) {
     return (await fetchAll_(name, cols, query)).map(r => {
@@ -287,7 +300,7 @@ export function makeApi({ env, fetch }) {
   }
   async function findRow_(name, col, value) { const rows = await findRows_(name, col, value); return rows.length ? rows[0] : 0; }
 
-  function bumpMemo_(name) { delete _objs[name]; if (name === SHEET.CONFIG) _cfgMemo = null; }
+  function bumpMemo_(name) { delete _objs[name]; XCACHE.delete(name); if (name === SHEET.CONFIG) _cfgMemo = null; }
   const cachedObjects_ = name => readObjects_(name); // cache lintas-permintaan dibuang; memo per-permintaan cukup
 
   /* -------------------- tulis -------------------- */
@@ -363,7 +376,7 @@ export function makeApi({ env, fetch }) {
     put: (k, v, ttlSec) => kvSet_(k, v, Date.now() + Math.max(1, Math.min(ttlSec || 600, 21600)) * 1000),
     remove: k => kvDel_(k)
   };
-  function clearMemo_() { Object.keys(_objs).forEach(k => delete _objs[k]); _cfgMemo = null; }
+  function clearMemo_() { Object.keys(_objs).forEach(k => delete _objs[k]); XCACHE.clear(); _cfgMemo = null; }
   async function cacheGetJSON_(key) { const s = await cache_.get(key); if (s == null) return null; try { return JSON.parse(s); } catch (e) { return null; } }
   async function cachePutJSON_(key, obj, ttlSec) { await cache_.put(key, JSON.stringify(obj), ttlSec); }
   async function cacheDel_(key) { await cache_.remove(key); }
