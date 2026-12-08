@@ -56,9 +56,12 @@
 
       <div class="field" id="fld-nama">
         <label for="f-nama">Nama Siswa</label>
+        <select id="f-nama-sel" class="select" hidden>
+          <option value="">— Pilih nama —</option>
+        </select>
         <input id="f-nama" class="input" type="text" inputmode="text" autocapitalize="words" spellcheck="false"
-               maxlength="60" placeholder="Tulis nama lengkap" required>
-        <span class="help">Gunakan nama lengkap sesuai absen. Nama yang sama dipakai untuk melanjutkan ujian.</span>
+               maxlength="60" placeholder="Tulis nama lengkap">
+        <span class="help" id="nama-help">Gunakan nama lengkap sesuai absen. Nama yang sama dipakai untuk melanjutkan ujian.</span>
       </div>
 
       <div id="exam-preview" hidden>

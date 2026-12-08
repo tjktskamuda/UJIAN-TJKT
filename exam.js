@@ -80,6 +80,7 @@
     var last = store.get('uo_last') || {};
     if (last.nama) $('#f-nama').value = last.nama;
     renderSubjects(last);
+    renderNameField(last);
     $('#f-mapel').addEventListener('change', function () { onMapel(); });
     $('#f-kelas').addEventListener('change', function () { onKelas(); });
     $('#f-ujian').addEventListener('change', updatePreview);
@@ -155,9 +156,43 @@
     ks.disabled = false;
     if (prev && classes.some(function (k) { return k.id === prev; })) ks.value = prev;
     updateExamField();
+    renderNameField(store.get('uo_last') || {});
   }
 
-  function onKelas() { updateExamField(); }
+  function onKelas() { updateExamField(); renderNameField(store.get('uo_last') || {}); }
+
+  /** Daftar siswa (roster) untuk satu kelas dari bootstrap: [[siswaId, nama], ...]. */
+  function rosterFor(kelasId) {
+    var m = S.boot.students || {};
+    return (kelasId && m[kelasId]) ? m[kelasId] : [];
+  }
+
+  /**
+   * Menentukan tampilan field "Nama Siswa":
+   * - Jika kelas terpilih punya daftar siswa → dropdown nama (value = Siswa_ID).
+   * - Jika tidak ada daftar → input teks bebas (seperti semula).
+   */
+  function renderNameField(last) {
+    var kelasId = $('#f-kelas').value;
+    var sel = $('#f-nama-sel'), inp = $('#f-nama'), help = $('#nama-help');
+    var roster = rosterFor(kelasId);
+    setFieldError('fld-nama', false);
+    if (kelasId && roster.length) {
+      sel.innerHTML = '<option value="">— Pilih nama —</option>' + roster.map(function (s) {
+        return '<option value="' + esc(s[0]) + '">' + esc(s[1]) + '</option>';
+      }).join('');
+      var want = last && last.kelasId === kelasId ? last.siswaId : '';
+      if (want && roster.some(function (s) { return s[0] === want; })) sel.value = want;
+      sel.hidden = false;
+      inp.hidden = true; inp.value = '';
+      help.textContent = 'Pilih nama Anda dari daftar kelas. Pilih nama yang sama untuk melanjutkan ujian.';
+    } else {
+      sel.hidden = true; sel.innerHTML = '<option value="">— Pilih nama —</option>';
+      inp.hidden = false;
+      help.textContent = 'Gunakan nama lengkap sesuai absen. Nama yang sama dipakai untuk melanjutkan ujian.';
+      if (last && last.nama && !inp.value) inp.value = last.nama;
+    }
+  }
 
   function updateExamField() {
     var list = examsFor($('#f-mapel').value, $('#f-kelas').value);
@@ -195,14 +230,27 @@
     var errBox = $('#form-error');
     errBox.hidden = true;
     var mapelId = $('#f-mapel').value, kelasId = $('#f-kelas').value;
-    var nama = $('#f-nama').value.replace(/\s+/g, ' ').trim();
+    var usingSel = !$('#f-nama-sel').hidden;
+    var siswaId = '', nama;
+    if (usingSel) {
+      var opt = $('#f-nama-sel').selectedOptions[0];
+      siswaId = $('#f-nama-sel').value;
+      nama = (opt ? opt.textContent : '').replace(/\s+/g, ' ').trim();
+    } else {
+      nama = $('#f-nama').value.replace(/\s+/g, ' ').trim();
+    }
     var errs = [];
     setFieldError('fld-mapel', !mapelId); if (!mapelId) errs.push('Pilih mata pelajaran.');
     setFieldError('fld-kelas', !kelasId); if (!kelasId) errs.push('Pilih kelas.');
-    var badName = nama.length < 3 || !/^[\p{L}\p{M}][\p{L}\p{M}' .\-]*$/u.test(nama);
-    setFieldError('fld-nama', badName);
-    if (!nama) errs.push('Nama siswa wajib diisi.');
-    else if (badName) errs.push('Nama minimal 3 huruf dan hanya berisi huruf, spasi, titik, atau tanda hubung.');
+    if (usingSel) {
+      setFieldError('fld-nama', !siswaId);
+      if (!siswaId) errs.push('Pilih nama Anda dari daftar.');
+    } else {
+      var badName = nama.length < 3 || !/^[\p{L}\p{M}][\p{L}\p{M}' .\-]*$/u.test(nama);
+      setFieldError('fld-nama', badName);
+      if (!nama) errs.push('Nama siswa wajib diisi.');
+      else if (badName) errs.push('Nama minimal 3 huruf dan hanya berisi huruf, spasi, titik, atau tanda hubung.');
+    }
     var ex = selectedExam();
     if (mapelId && kelasId && !ex) errs.push('Tidak ada ujian aktif untuk pilihan ini.');
     if (errs.length) { errBox.textContent = errs[0]; errBox.hidden = false; return; }
@@ -227,8 +275,8 @@
     }).then(function (ok) {
       if (ok !== true) return;
       if (ex.mode === 'UJIAN') requestFs(); // harus di dalam gestur pengguna
-      store.set('uo_last', { mapelId: mapelId, kelasId: kelasId, nama: nama });
-      doStart({ mapelId: mapelId, kelasId: kelasId, nama: nama, ujianId: ex.id, device: CFG.collectDevice ? deviceInfo() : null });
+      store.set('uo_last', { mapelId: mapelId, kelasId: kelasId, nama: nama, siswaId: siswaId });
+      doStart({ mapelId: mapelId, kelasId: kelasId, nama: nama, siswaId: siswaId || undefined, ujianId: ex.id, device: CFG.collectDevice ? deviceInfo() : null });
     });
   }
 
@@ -262,7 +310,7 @@
         var errBox = $('#form-error');
         errBox.textContent = errMsg(e);
         errBox.hidden = false;
-        if (e.code === 'NO_EXAM') refreshBootstrap();
+        if (e.code === 'NO_EXAM' || e.code === 'ROSTER') refreshBootstrap();
       });
     })();
   }
