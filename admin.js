@@ -1010,15 +1010,26 @@
   }
   function buildStudentImport(p) {
     p.innerHTML =
-      '<div class="a-head" style="margin-bottom:10px"><div><h3 style="margin:0;font-size:1.05rem">Import Data Siswa</h3><p class="small muted" style="margin:2px 0 0">Unggah Excel/CSV. Kolom: <b>Nama_Siswa</b>, <b>Kelas</b>, <b>NISN</b> (opsional). Judul ekspor Dapodik (Nama, Rombel, NISN) juga dikenali.</p></div>' +
-      '<button class="btn btn-ghost btn-sm" id="swi-close">' + icon('x') + '</button></div>' +
-      '<div class="row wrap" style="gap:8px;align-items:flex-end">' +
-      '<div class="field" style="min-width:200px"><label>Kelas tujuan <span class="muted">(opsional)</span></label><select class="select" id="swi-kelas">' + opts(A.refs.kelas, 'id', 'nama', '', 'Ikuti kolom Kelas di file') + '</select><span class="help">Dipakai untuk baris yang kolom Kelas-nya kosong.</span></div>' +
-      '<button class="btn btn-outline btn-sm" id="swi-tpl-xlsx">' + icon('download') + 'Template XLSX</button>' +
-      '<button class="btn btn-outline btn-sm" id="swi-tpl-csv">' + icon('download') + 'Template CSV</button>' +
-      '<label class="btn btn-primary btn-sm" style="cursor:pointer;margin-bottom:0">' + icon('upload') + 'Pilih file<input type="file" id="swi-file" accept=".xlsx,.xls,.csv,text/csv" hidden></label>' +
-      '<span class="small muted" id="swi-fname"></span></div>' +
-      '<div id="swi-result" hidden style="margin-top:12px"></div>';
+      '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:14px">' +
+      '<div><h3 style="margin:0;font-size:1.05rem">Import Data Siswa</h3>' +
+      '<p class="small muted" style="margin:4px 0 0">Unggah Excel/CSV berisi daftar siswa. Judul kolom ekspor Dapodik (Nama, Rombel, NISN) juga dikenali.</p></div>' +
+      '<button class="btn btn-ghost btn-sm" id="swi-close" aria-label="Tutup" style="flex:none">' + icon('x') + '</button></div>' +
+      '<div class="stack" style="gap:14px">' +
+      '<section class="step"><div class="step-h"><span class="step-n">1</span>Unduh template</div>' +
+      '<p class="small muted" style="margin:0 0 10px">Kolom: <b>Nama_Siswa</b>, <b>Kelas</b>, dan <b>NISN</b> (opsional, 10 digit).</p>' +
+      '<div class="row wrap" style="gap:8px"><button class="btn btn-outline btn-sm" id="swi-tpl-xlsx">' + icon('download') + 'Template XLSX</button>' +
+      '<button class="btn btn-outline btn-sm" id="swi-tpl-csv">' + icon('download') + 'Template CSV</button></div></section>' +
+      '<section class="step"><div class="step-h"><span class="step-n">2</span>Kelas tujuan <span class="muted" style="font-weight:500;font-size:.85rem">(opsional)</span></div>' +
+      '<select class="select" id="swi-kelas">' + opts(A.refs.kelas, 'id', 'nama', '', 'Ikuti kolom "Kelas" di file') + '</select>' +
+      '<p class="small muted" style="margin:8px 0 0">Dipakai untuk baris yang kolom Kelas-nya kosong. Biarkan default bila file sudah berisi kolom Kelas.</p></section>' +
+      '<section class="step"><div class="step-h"><span class="step-n">3</span>Pilih &amp; unggah file</div>' +
+      '<label class="dropzone" id="swi-drop">' + icon('upload') +
+      '<div style="margin-top:8px;font-weight:700">Klik untuk pilih file, atau seret ke sini</div>' +
+      '<div class="small muted" style="margin-top:2px">Format .xlsx, .xls, atau .csv</div>' +
+      '<input type="file" id="swi-file" accept=".xlsx,.xls,.csv,text/csv" hidden></label>' +
+      '<div class="small muted" id="swi-fname" style="margin-top:8px;text-align:center"></div></section>' +
+      '</div>' +
+      '<div id="swi-result" hidden style="margin-top:14px"></div>';
     call('getStudentImportTemplate').then(function (t) { A.st.swTpl = t; }).catch(showErr);
     $('#swi-close').addEventListener('click', function () { p.hidden = true; });
     $('#swi-tpl-csv').addEventListener('click', function () {
@@ -1040,8 +1051,9 @@
       }, function (e) { hide(); toast(e.message + ' Gunakan template CSV.', 'error'); });
     });
     var rows = null;
-    $('#swi-file').addEventListener('change', function () {
-      var f = this.files[0]; if (!f) return;
+    function handleStudentFile(f) {
+      if (!f) return;
+      if (!/\.(xlsx|xls|csv)$/i.test(f.name)) { toast('Format harus .xlsx, .xls, atau .csv.', 'error'); return; }
       $('#swi-fname').textContent = f.name + ' · ' + Math.round(f.size / 1024) + ' KB';
       var hide = U.loading('Membaca file...');
       parseStudentFile(f).then(function (data) {
@@ -1050,8 +1062,12 @@
         U.loadingText('Memvalidasi ' + rows.length + ' baris di server...');
         return call('validateStudentImport', rows, $('#swi-kelas').value || '');
       }).then(function (r) { hide(); showStudentPreview(p, r, function () { return rows; }); }, function (e) { hide(); showErr(e); });
-      this.value = '';
-    });
+    }
+    $('#swi-file').addEventListener('change', function () { handleStudentFile(this.files[0]); this.value = ''; });
+    var dz = $('#swi-drop');
+    ['dragenter', 'dragover'].forEach(function (ev) { dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.add('drag'); }); });
+    ['dragleave', 'dragend', 'drop'].forEach(function (ev) { dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.remove('drag'); }); });
+    dz.addEventListener('drop', function (e) { var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) handleStudentFile(f); });
   }
   function showStudentPreview(p, r, getRows) {
     var box = $('#swi-result', p); box.hidden = false;
