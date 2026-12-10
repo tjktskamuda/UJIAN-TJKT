@@ -13,6 +13,7 @@
   var SECTIONS = [
     ['ringkasan', 'Ringkasan', 'home'], ['ujian', 'Ujian', 'clipboard'], ['bank', 'Bank Soal', 'book'],
     ['import', 'Import Soal', 'upload'], ['mapel', 'Mata Pelajaran', 'layers'], ['kelas', 'Kelas', 'users'],
+    ['siswa', 'Data Siswa', 'user'],
     ['peserta', 'Peserta', 'user'], ['rekap', 'Rekap Nilai', 'chart'], ['pelanggaran', 'Pelanggaran', 'alert'],
     ['export', 'Export', 'download'], ['pengaturan', 'Pengaturan', 'settings']
   ];
@@ -909,6 +910,194 @@
         return call('saveClass', { id: k.id || '', nama: fval(w, '#kf-nama'), jurusan: fval(w, '#kf-jur'), tingkat: fval(w, '#kf-ting'), status: fval(w, '#kf-status') })
           .then(function () { toast('Kelas tersimpan.', 'ok'); dirty(); navigate('kelas'); });
       }
+    });
+  }
+
+  /* ---------- Data Siswa ---------- */
+  RENDER.siswa = function (c) {
+    return loadRefs().then(function (refs) {
+      var st = A.st.siswa = Object.assign({ page: 1, q: '', kelasId: '', status: '' }, A.st.siswa || {});
+      c.innerHTML = head('Data Siswa', 'Kelola & import daftar siswa per kelas. Nama inilah yang muncul di dropdown pada halaman ujian siswa.',
+        '<button class="btn btn-outline" id="sw-import">' + icon('upload') + 'Import Excel/CSV</button>' +
+        '<button class="btn btn-primary" id="sw-add">' + icon('plus') + 'Tambah Siswa</button>') +
+        '<div class="card toolbar">' +
+        '<div class="field"><label>Cari</label><input class="input" id="sw-q" type="search" placeholder="Nama / NISN" value="' + esc(st.q) + '"></div>' +
+        '<div class="field"><label>Kelas</label><select class="select" id="sw-kelas">' + opts(refs.kelas, 'id', 'nama', st.kelasId, 'Semua kelas') + '</select></div>' +
+        '<div class="field"><label>Status</label><select class="select" id="sw-status">' + opts([{ v: 'AKTIF', l: 'Aktif' }, { v: 'NONAKTIF', l: 'Nonaktif' }], 'v', 'l', st.status, 'Semua status') + '</select></div>' +
+        '<div class="field" style="align-self:flex-end"><button class="btn btn-ghost" id="sw-delclass" hidden style="color:var(--danger)">' + icon('trash') + 'Hapus sekelas</button></div>' +
+        '</div>' +
+        '<div class="card" id="sw-import-panel" hidden></div>' +
+        '<section class="card" id="sw-list"><div class="empty"><span class="spin"></span></div></section>';
+      $('#sw-add').addEventListener('click', function () { studentForm(null); });
+      $('#sw-import').addEventListener('click', toggleStudentImport);
+      var reload = function () { st.page = 1; loadSiswa(); };
+      $('#sw-q').addEventListener('input', U.debounce(function () { st.q = $('#sw-q').value.trim(); reload(); }, 400));
+      $('#sw-kelas').addEventListener('change', function () { st.kelasId = this.value; $('#sw-delclass').hidden = !st.kelasId; reload(); });
+      $('#sw-status').addEventListener('change', function () { st.status = this.value; reload(); });
+      $('#sw-delclass').addEventListener('click', function () {
+        var kid = st.kelasId; if (!kid) return;
+        var kn = (refs.kelas.filter(function (x) { return x.id === kid; })[0] || {}).nama || kid;
+        U.confirm('Hapus semua siswa di ' + kn + '?', '<p>Seluruh data siswa di kelas <b>' + esc(kn) + '</b> akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.</p>', 'Hapus semua', 'danger').then(function (ok) {
+          if (!ok) return;
+          var hide = U.loading('Menghapus...');
+          call('deleteStudentsByClass', kid).then(function (r) { hide(); toast(r.deleted + ' siswa dihapus.', 'ok'); dirty(); loadSiswa(); }, function (e) { hide(); showErr(e); });
+        });
+      });
+      $('#sw-delclass').hidden = !st.kelasId;
+      $('#sw-list').addEventListener('click', siswaRowAction);
+      return loadSiswa();
+    });
+  };
+  function loadSiswa() {
+    var st = A.st.siswa, box = $('#sw-list'); if (!box) return;
+    box.innerHTML = '<div class="empty"><span class="spin"></span><div>Mengambil data...</div></div>';
+    return call('getStudents', { q: st.q, kelasId: st.kelasId, status: st.status, page: st.page, pageSize: 50 }).then(function (r) {
+      if (!r.items.length) {
+        box.innerHTML = emptyState((st.q || st.kelasId || st.status) ? 'Tidak ada siswa yang cocok dengan filter.' : 'Belum ada data siswa. Klik "Import Excel/CSV" atau "Tambah Siswa".', 'user');
+        return;
+      }
+      box.innerHTML = '<div class="tbl-wrap"><table class="tbl resp"><thead><tr><th>NISN</th><th>Nama Siswa</th><th>Kelas</th><th>Status</th><th></th></tr></thead><tbody>' +
+        r.items.map(function (s) {
+          return '<tr data-id="' + esc(s.id) + '" data-kelas="' + esc(s.kelasId) + '" data-nisn="' + esc(s.nisn) + '" data-status="' + esc(s.status) + '">' +
+            '<td data-label="NISN">' + (s.nisn ? esc(s.nisn) : '<span class="muted">-</span>') + '</td>' +
+            '<td class="main" data-label="Nama">' + esc(s.nama) + '</td><td data-label="Kelas">' + esc(s.kelas) + '</td><td data-label="Status">' + statusChip(s.status) + '</td>' +
+            '<td class="act"><button class="btn btn-outline btn-sm" data-sw="edit">' + icon('edit') + 'Edit</button> <button class="btn btn-ghost btn-sm" data-sw="del" style="color:var(--danger)">' + icon('trash') + '</button></td></tr>';
+        }).join('') + '</tbody></table></div>' + pager(r.page, r.pages, r.total);
+      bindPager(box, function (p) { st.page = p; loadSiswa(); window.scrollTo(0, 0); });
+    }).catch(function (e) { showErr(e); box.innerHTML = emptyState('Gagal memuat data siswa.', 'alert'); });
+  }
+  function siswaRowAction(ev) {
+    var b = ev.target.closest('[data-sw]'); if (!b) return;
+    var tr = b.closest('[data-id]'); var id = tr.getAttribute('data-id');
+    var nama = tr.querySelector('.main') ? tr.querySelector('.main').textContent : id;
+    if (b.getAttribute('data-sw') === 'edit') {
+      studentForm({ id: id, nama: nama, kelasId: tr.getAttribute('data-kelas'), nisn: tr.getAttribute('data-nisn'), status: tr.getAttribute('data-status') });
+    } else {
+      U.confirm('Hapus siswa?', '<p><b>' + esc(nama) + '</b> akan dihapus permanen dari data siswa.</p>', 'Hapus', 'danger').then(function (ok) {
+        if (ok) call('deleteStudent', id).then(function () { toast('Siswa dihapus.', 'ok'); dirty(); loadSiswa(); }, showErr);
+      });
+    }
+  }
+  function studentForm(s) {
+    s = s || { nama: '', kelasId: '', nisn: '', status: 'AKTIF' };
+    var kelasList = A.refs.kelas.filter(function (k) { return k.status === 'AKTIF' || k.id === s.kelasId; });
+    U.modal({
+      title: s.id ? 'Edit Siswa' : 'Tambah Siswa',
+      body: '<div class="stack">' +
+        '<div class="field"><label>Nama Siswa</label><input class="input" id="sf-nama" value="' + esc(s.nama) + '" maxlength="80" placeholder="Nama lengkap sesuai absen" data-autofocus></div>' +
+        '<div class="grid-2">' +
+        '<div class="field"><label>Kelas</label><select class="select" id="sf-kelas">' + opts(kelasList, 'id', 'nama', s.kelasId, '— Pilih kelas —') + '</select></div>' +
+        '<div class="field"><label>NISN <span class="muted">(opsional, 10 digit)</span></label><input class="input" id="sf-nisn" value="' + esc(s.nisn) + '" maxlength="10" inputmode="numeric" placeholder="10 digit angka"></div>' +
+        '</div>' +
+        '<div class="field"><label>Status</label><select class="select" id="sf-status">' + opts([{ v: 'AKTIF', l: 'Aktif' }, { v: 'NONAKTIF', l: 'Nonaktif' }], 'v', 'l', s.status) + '</select></div>' +
+        '</div>',
+      actions: [{ label: 'Batal', cls: 'btn-outline', value: false }, { label: 'Simpan', cls: 'btn-primary', value: true }],
+      onAction: function (v, w) {
+        var nama = fval(w, '#sf-nama'), kelasId = fval(w, '#sf-kelas'), nisn = fval(w, '#sf-nisn'), status = fval(w, '#sf-status');
+        if (!nama) throw new Error('Nama siswa wajib diisi.');
+        if (!kelasId) throw new Error('Pilih kelas.');
+        if (nisn && !/^\d{10}$/.test(nisn)) throw new Error('NISN harus 10 digit angka, atau kosongkan.');
+        return call('saveStudent', { id: s.id || '', nama: nama, kelasId: kelasId, nisn: nisn, status: status })
+          .then(function () { toast('Data siswa tersimpan.', 'ok'); dirty(); loadSiswa(); });
+      }
+    });
+  }
+  function toggleStudentImport() {
+    var p = $('#sw-import-panel'); if (!p) return;
+    if (!p.hidden) { p.hidden = true; return; }
+    if (!p.getAttribute('data-built')) { buildStudentImport(p); p.setAttribute('data-built', '1'); }
+    p.hidden = false; p.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  function buildStudentImport(p) {
+    p.innerHTML =
+      '<div class="a-head" style="margin-bottom:10px"><div><h3 style="margin:0;font-size:1.05rem">Import Data Siswa</h3><p class="small muted" style="margin:2px 0 0">Unggah Excel/CSV. Kolom: <b>Nama_Siswa</b>, <b>Kelas</b>, <b>NISN</b> (opsional). Judul ekspor Dapodik (Nama, Rombel, NISN) juga dikenali.</p></div>' +
+      '<button class="btn btn-ghost btn-sm" id="swi-close">' + icon('x') + '</button></div>' +
+      '<div class="row wrap" style="gap:8px;align-items:flex-end">' +
+      '<div class="field" style="min-width:200px"><label>Kelas tujuan <span class="muted">(opsional)</span></label><select class="select" id="swi-kelas">' + opts(A.refs.kelas, 'id', 'nama', '', 'Ikuti kolom Kelas di file') + '</select><span class="help">Dipakai untuk baris yang kolom Kelas-nya kosong.</span></div>' +
+      '<button class="btn btn-outline btn-sm" id="swi-tpl-xlsx">' + icon('download') + 'Template XLSX</button>' +
+      '<button class="btn btn-outline btn-sm" id="swi-tpl-csv">' + icon('download') + 'Template CSV</button>' +
+      '<label class="btn btn-primary btn-sm" style="cursor:pointer;margin-bottom:0">' + icon('upload') + 'Pilih file<input type="file" id="swi-file" accept=".xlsx,.xls,.csv,text/csv" hidden></label>' +
+      '<span class="small muted" id="swi-fname"></span></div>' +
+      '<div id="swi-result" hidden style="margin-top:12px"></div>';
+    call('getStudentImportTemplate').then(function (t) { A.st.swTpl = t; }).catch(showErr);
+    $('#swi-close').addEventListener('click', function () { p.hidden = true; });
+    $('#swi-tpl-csv').addEventListener('click', function () {
+      var t = A.st.swTpl; if (!t) { toast('Template belum siap, coba lagi.', 'warn'); return; }
+      var csv = '﻿' + [t.headers].concat(t.rows).map(function (r) { return r.map(csvCell).join(';'); }).join('\r\n');
+      U.downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'Template_Import_Siswa.csv');
+    });
+    $('#swi-tpl-xlsx').addEventListener('click', function () {
+      var t = A.st.swTpl; if (!t) { toast('Template belum siap, coba lagi.', 'warn'); return; }
+      var hide = U.loading('Menyiapkan template...');
+      U.loadScript(XLSX_URL).then(function () {
+        var wb = XLSX.utils.book_new();
+        var ws = XLSX.utils.aoa_to_sheet([t.headers].concat(t.rows));
+        ws['!cols'] = [{ wch: 6 }, { wch: 30 }, { wch: 18 }, { wch: 16 }];
+        XLSX.utils.book_append_sheet(wb, ws, 'SISWA');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['PETUNJUK']].concat((t.notes || []).map(function (n) { return [n]; }))), 'PETUNJUK');
+        var out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        hide(); U.downloadBlob(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Template_Import_Siswa.xlsx');
+      }, function (e) { hide(); toast(e.message + ' Gunakan template CSV.', 'error'); });
+    });
+    var rows = null;
+    $('#swi-file').addEventListener('change', function () {
+      var f = this.files[0]; if (!f) return;
+      $('#swi-fname').textContent = f.name + ' · ' + Math.round(f.size / 1024) + ' KB';
+      var hide = U.loading('Membaca file...');
+      parseStudentFile(f).then(function (data) {
+        rows = data;
+        if (!rows.length) throw new Error('File tidak berisi data siswa.');
+        U.loadingText('Memvalidasi ' + rows.length + ' baris di server...');
+        return call('validateStudentImport', rows, $('#swi-kelas').value || '');
+      }).then(function (r) { hide(); showStudentPreview(p, r, function () { return rows; }); }, function (e) { hide(); showErr(e); });
+      this.value = '';
+    });
+  }
+  function showStudentPreview(p, r, getRows) {
+    var box = $('#swi-result', p); box.hidden = false;
+    var per = (r.perKelas || []).map(function (x) { return '<span class="chip chip-ok">' + esc(x.kelas) + ': ' + x.n + '</span>'; }).join(' ');
+    var errs = r.errors && r.errors.length ? '<div class="notice notice-warn" style="margin-top:10px"><div><b>' + r.invalidCount + ' baris bermasalah</b> (tidak akan diimport):<div class="small" style="margin-top:6px;max-height:160px;overflow:auto">' +
+      r.errors.map(function (e) { return '<div><b>Baris ' + e.row + ':</b> ' + e.messages.map(esc).join(' ') + '</div>'; }).join('') + '</div></div></div>' : '';
+    var prev = r.preview && r.preview.length ? '<div class="tbl-wrap" style="margin-top:10px;max-height:300px;overflow:auto"><table class="tbl resp"><thead><tr><th>Baris</th><th>Nama</th><th>Kelas</th><th>NISN</th></tr></thead><tbody>' +
+      r.preview.map(function (x) { return '<tr><td data-label="Baris">' + x.line + '</td><td class="main" data-label="Nama">' + esc(x.nama) + '</td><td data-label="Kelas">' + esc(x.kelas) + '</td><td data-label="NISN">' + (x.nisn ? esc(x.nisn) : '-') + '</td></tr>'; }).join('') +
+      '</tbody></table></div>' : '';
+    box.innerHTML =
+      '<div class="row wrap" style="gap:8px;margin-bottom:6px">' +
+      '<span class="chip chip-brand">Total ' + r.total + '</span><span class="chip chip-ok">Baru ' + r.validCount + '</span>' +
+      '<span class="chip">Sudah ada ' + r.skippedCount + '</span>' + (r.invalidCount ? '<span class="chip chip-danger">Bermasalah ' + r.invalidCount + '</span>' : '') + '</div>' +
+      (per ? '<div style="margin-bottom:6px">' + per + '</div>' : '') + errs + prev +
+      '<div class="row wrap" style="gap:8px;margin-top:12px">' +
+      '<button class="btn btn-primary" id="swi-do"' + (r.validCount ? '' : ' disabled') + '>' + icon('checkCircle') + 'Import ' + r.validCount + ' siswa baru</button>' +
+      '<button class="btn btn-outline" id="swi-cancel">Batal</button></div>';
+    $('#swi-cancel', box).addEventListener('click', function () { box.hidden = true; box.innerHTML = ''; $('#swi-fname').textContent = ''; });
+    var doBtn = $('#swi-do', box);
+    if (doBtn && r.validCount) doBtn.addEventListener('click', function () {
+      var rows = getRows(); if (!rows || !rows.length) return;
+      var restore = U.busy(this, 'Mengimport...');
+      call('importStudents', rows, $('#swi-kelas').value || '').then(function (res) {
+        restore(); dirty(); p.hidden = true;
+        U.modal({ title: 'Import selesai', body: '<div class="notice notice-ok">' + icon('checkCircle') + '<div><b>' + res.imported + '</b> siswa diimport.' + (res.skipped ? ' ' + res.skipped + ' sudah ada (dilewati).' : '') + (res.invalid ? ' ' + res.invalid + ' bermasalah.' : '') + '</div></div>', actions: [{ label: 'Selesai', cls: 'btn-primary', value: true }] });
+        loadSiswa();
+      }, function (e) { restore(); showErr(e); });
+    });
+  }
+  function rowsToStudentObjects(aoa) {
+    var isName = function (c) { return /^(nama|nama[_ ]?siswa)$/i.test(String(c).trim()); };
+    var hi = aoa.findIndex(function (r) { return r.some(isName); });
+    if (hi < 0) throw new Error('Judul kolom "Nama_Siswa" (atau "Nama") tidak ditemukan. Gunakan template yang disediakan.');
+    var h = aoa[hi].map(function (x) { return String(x).trim(); });
+    return aoa.slice(hi + 1).map(function (r, idx) {
+      if (!r.some(function (c) { return String(c).trim() !== ''; })) return null;
+      var o = { __row: hi + 2 + idx }; h.forEach(function (k, i) { if (k) o[k] = r[i] == null ? '' : String(r[i]); }); return o;
+    }).filter(Boolean);
+  }
+  function parseStudentFile(f) {
+    var isCsv = /\.csv$/i.test(f.name) || f.type === 'text/csv';
+    if (isCsv) return f.text().then(function (t) { return rowsToStudentObjects(parseCsv(t)); });
+    return U.loadScript(XLSX_URL).then(function () { return f.arrayBuffer(); }).then(function (buf) {
+      var wb = XLSX.read(buf, { type: 'array' });
+      var name = wb.SheetNames.filter(function (n) { return /siswa/i.test(n); })[0] || wb.SheetNames[0];
+      return rowsToStudentObjects(XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '', raw: false }));
     });
   }
 
