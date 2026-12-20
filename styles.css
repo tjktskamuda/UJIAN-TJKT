@@ -163,8 +163,8 @@ a{color:var(--brand)}
 .logo img{width:100%;height:100%;object-fit:contain}
 .logo svg{width:44px;height:44px}
 .hero .school{font-weight:700;color:var(--text-2);font-size:.98rem}
-.hero h1{font-size:1.9rem;font-weight:800;color:var(--brand);margin-top:4px;letter-spacing:.02em}
-.hero .appname{font-size:.78rem;font-weight:700;color:var(--muted);letter-spacing:.14em;text-transform:uppercase;margin-top:4px}
+.hero h1{font-size:1.9rem;font-weight:700;color:var(--brand);margin-top:4px;letter-spacing:-.01em}
+.hero .appname{font-size:.82rem;font-weight:500;color:var(--muted);margin-top:4px}
 .start-card{padding:20px}
 .start-card .stack{gap:16px}
 .exam-info{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:2px}
@@ -299,7 +299,7 @@ body.exam-lock img{-webkit-user-drag:none;pointer-events:auto}
 .a-nav{flex:1;overflow:auto;padding:6px 10px 16px}
 .a-nav button{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:transparent;font-weight:600;font-size:.93rem;color:var(--text-2);cursor:pointer;text-align:left}
 .a-nav button:hover{background:var(--surface-2)}
-.a-nav button.active{background:var(--brand-50);color:var(--brand);font-weight:800}
+.a-nav button.active{background:var(--brand-50);color:var(--brand);font-weight:600}
 .a-nav .sep{height:1px;background:var(--border);margin:8px 6px}
 .a-side-foot{padding:12px 14px calc(var(--sab) + 14px);border-top:1px solid var(--border)}
 .a-main{flex:1;min-width:0;display:flex;flex-direction:column}
@@ -344,7 +344,7 @@ body.exam-lock img{-webkit-user-drag:none;pointer-events:auto}
 .toolbar .input,.toolbar .select{min-height:44px;padding-top:9px;padding-bottom:9px;border-radius:10px}
 .tbl-wrap{overflow:auto;-webkit-overflow-scrolling:touch}
 table.tbl{width:100%;border-collapse:collapse;font-size:.9rem}
-.tbl th{position:sticky;top:0;background:var(--surface-2);text-align:left;font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);padding:10px 12px;border-bottom:1px solid var(--border);white-space:nowrap}
+.tbl th{position:sticky;top:0;background:var(--surface-2);text-align:left;font-size:.8rem;font-weight:500;color:var(--muted);padding:10px 12px;border-bottom:1px solid var(--border);white-space:nowrap}
 .tbl td{padding:11px 12px;border-bottom:1px solid var(--border);vertical-align:top}
 .tbl tr:hover td{background:var(--surface-2)}
 .tbl .num{text-align:right;font-variant-numeric:tabular-nums}
@@ -450,14 +450,11 @@ code.url{display:block;padding:10px 12px;border-radius:10px;background:var(--sur
 /* ---------- Latar "wallpaper" bergerak lembut ---------- */
 html{background:var(--bg)}
 body{background:transparent;letter-spacing:-.006em}
-body::before{content:"";position:fixed;inset:-20vmax;z-index:-2;pointer-events:none;
+body::before{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;
   background:
-    radial-gradient(38vmax 38vmax at 18% 22%,rgba(64,140,255,.55),transparent 62%),
-    radial-gradient(34vmax 34vmax at 85% 18%,rgba(0,200,190,.38),transparent 60%),
-    radial-gradient(40vmax 40vmax at 78% 82%,rgba(150,95,255,.36),transparent 62%),
-    radial-gradient(30vmax 30vmax at 12% 88%,rgba(255,170,90,.30),transparent 60%),
-    var(--bg);
-  animation:lg-drift 28s ease-in-out infinite alternate;will-change:transform}
+    radial-gradient(48vmax 48vmax at 20% 14%,rgba(46,100,185,.26),transparent 60%),
+    radial-gradient(42vmax 42vmax at 86% 92%,rgba(22,58,120,.20),transparent 62%),
+    var(--bg)}
 body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
   background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,0) 40%)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) body::after{background:none}}
@@ -483,14 +480,14 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
 }
 
 /* ---------- Tombol kapsul ---------- */
-.btn{border-radius:999px;min-height:50px;font-weight:650;letter-spacing:-.01em;
+.btn{border-radius:999px;min-height:50px;font-weight:600;letter-spacing:-.01em;
   transition:transform .35s var(--spring),background .2s,box-shadow .25s,color .2s,border-color .2s;will-change:transform}
 .btn:active:not(:disabled){transform:scale(.94);transition-duration:.12s}
-.btn-primary{background:linear-gradient(180deg,#2f86ff 0%,var(--brand) 55%,#0a4fc0 100%);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(0,0,0,.12),0 6px 18px rgba(10,92,216,.35)}
-.btn-primary:hover{background:linear-gradient(180deg,#4a95ff 0%,#1167e6 55%,#0a4fc0 100%)}
-.btn-success{background:linear-gradient(180deg,#34c46e,#1f9d55);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 6px 18px rgba(31,157,85,.32)}
-.btn-danger{background:linear-gradient(180deg,#ff5a5d,#e5383b);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 6px 18px rgba(229,56,59,.3)}
+.btn-primary{background:var(--brand);color:#fff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 2px 8px rgba(10,30,70,.28)}
+.btn-primary:hover{background:#1167e6}
+.btn-success{background:#1f9d55;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 2px 8px rgba(10,50,30,.24)}
+.btn-danger{background:#e5383b;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 2px 8px rgba(70,10,15,.24)}
 .btn-outline,.btn-soft{background:var(--glass-soft);border:1px solid var(--glass-border);
   -webkit-backdrop-filter:blur(14px) saturate(170%);backdrop-filter:blur(14px) saturate(170%);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 2px 8px rgba(31,48,94,.08)}
@@ -514,9 +511,7 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
 /* ---------- Halaman siswa ---------- */
 .logo{border-radius:26px;background:var(--glass);border:1px solid var(--glass-border);
   -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);box-shadow:var(--glass-hl),var(--glass-shadow)}
-.hero h1{background:linear-gradient(120deg,var(--brand) 10%,#14a3c7 50%,#7b5cff 90%);-webkit-background-clip:text;background-clip:text;color:transparent;
-  background-size:200% 100%;animation:lg-sheen 8s ease-in-out infinite alternate}
-@keyframes lg-sheen{to{background-position:100% 0}}
+.hero h1{color:var(--brand)}
 .exam-info div,.nav-summary div,.meta-grid div,.sum-grid div,.stat-trio div{background:var(--glass-soft);border:1px solid var(--glass-border)}
 
 /* Header & bar ujian: kaca mengambang */
@@ -529,12 +524,10 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
 .modal-foot .btn{white-space:nowrap}
 .timer{background:var(--glass-soft);border:1px solid var(--glass-border);border-radius:999px;box-shadow:inset 0 1px 0 rgba(255,255,255,.7)}
 .timer.warn{background:rgba(255,159,10,.18);color:var(--warn)}
-.timer.danger{background:linear-gradient(180deg,#ff5a5d,#e5383b);color:#fff;animation:lg-heart 1s var(--ease-out) infinite}
+.timer.danger{background:#e5383b;color:#fff;animation:lg-heart 1s var(--ease-out) infinite}
 @keyframes lg-heart{0%,100%{transform:scale(1)}15%{transform:scale(1.07)}30%{transform:scale(1)}}
 .ex-progress{background:rgba(120,120,128,.18);height:6px}
-.ex-progress i{background:linear-gradient(90deg,#34c759,#30d1a8);transition:width .6s var(--spring);position:relative;overflow:hidden}
-.ex-progress i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.7),transparent);
-  transform:translateX(-100%);animation:lg-shimmer 2.4s ease-in-out infinite}
+.ex-progress i{background:#1f9d55;transition:width .6s var(--spring);position:relative;overflow:hidden}
 @keyframes lg-shimmer{60%,100%{transform:translateX(100%)}}
 .save-state{transition:color .3s,opacity .3s}
 .save-state.saved{animation:lg-fadein .4s var(--ease-out)}
@@ -544,10 +537,10 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 2px 10px rgba(31,48,94,.06);
   transition:transform .4s var(--spring),background .25s,border-color .25s,box-shadow .3s;will-change:transform}
 .opt:active{transform:scale(.97);background:var(--glass-strong)}
-.opt.is-selected{background:linear-gradient(180deg,rgba(10,92,216,.16),rgba(10,92,216,.08));border-color:rgba(10,92,216,.55);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 0 0 3px var(--brand-100),0 8px 22px rgba(10,92,216,.18)}
+.opt.is-selected{background:rgba(10,92,216,.12);border-color:rgba(10,92,216,.55);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 0 0 3px var(--brand-100)}
 .opt-letter{border:1.5px solid var(--border-2);background:var(--glass-strong);transition:background .25s,color .25s,border-color .25s,transform .4s var(--spring)}
-.opt.is-selected .opt-letter{background:linear-gradient(180deg,#2f86ff,var(--brand));border-color:transparent;transform:scale(1.08)}
+.opt.is-selected .opt-letter{background:var(--brand);color:#fff;border-color:transparent;transform:scale(1.08)}
 .opt-check{transform:scale(.4);transition:opacity .2s,transform .45s var(--spring)}
 .opt.is-selected .opt-check{transform:scale(1)}
 .opt.pop{animation:lg-pop .5s var(--spring)}
@@ -569,7 +562,7 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
 /* Panel nomor soal */
 .nav-num{background:var(--glass-soft);border:1px solid var(--glass-border);border-radius:14px;transition:transform .35s var(--spring),background .2s}
 .nav-num:active{transform:scale(.9)}
-.nav-num.ans{background:linear-gradient(180deg,#2f86ff,var(--brand));border-color:transparent;box-shadow:0 4px 12px rgba(10,92,216,.3)}
+.nav-num.ans{background:var(--brand);color:#fff;border-color:transparent}
 .nav-num.cur{outline:2.5px solid var(--text);outline-offset:2px}
 .nav-num.flag{border:1.5px dashed var(--warn)}
 .nav-grid .nav-num{animation:lg-rise .4s var(--ease-out) both}

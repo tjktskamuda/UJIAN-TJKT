@@ -70,7 +70,7 @@
     c = c || {};
     $('#s-logo').innerHTML = U.logoHtml(c.logoUrl);
     $('#s-school').textContent = c.schoolName || '';
-    $('#s-app').textContent = c.appName || 'SISTEM UJIAN ONLINE';
+    $('#s-app').textContent = c.appName || 'Sistem Ujian Online';
     document.title = (c.appName || 'Ujian Online') + (c.schoolName ? ' — ' + c.schoolName : '');
   }
 
@@ -418,7 +418,7 @@
     $('#btn-prev').disabled = S.idx === 0;
     var nb = $('#btn-next'), last = S.idx === total - 1;
     nb.className = 'btn ' + (last ? 'btn-success' : 'btn-primary');
-    nb.innerHTML = last ? '<svg class="icon" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg><span>SELESAI UJIAN</span>'
+    nb.innerHTML = last ? '<svg class="icon" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg><span>Selesai ujian</span>'
       : '<span>Berikutnya</span><svg class="icon" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>';
     $('#grid-cur').textContent = q.no;
     updateProgress();
@@ -605,7 +605,7 @@
         '<div><b style="color:var(--warn)">' + flagged + '</b><span>Ragu-ragu</span></div></div>' +
         (total - n > 0 ? '<div class="notice notice-warn mt-2">Masih ada ' + (total - n) + ' soal yang belum dijawab.</div>' : '') +
         '<p class="muted small mt-2">Setelah diselesaikan, jawaban tidak dapat diubah lagi.</p>',
-      actions: [{ label: 'KEMBALI', cls: 'btn-outline', value: false }, { label: 'SELESAIKAN UJIAN', cls: 'btn-success', value: true }]
+      actions: [{ label: 'Kembali', cls: 'btn-outline', value: false }, { label: 'Selesaikan ujian', cls: 'btn-success', value: true }]
     }).then(function (v) { if (v === true) doSubmit('manual'); });
   }
 
@@ -653,7 +653,7 @@
     var ic = $('#r-icon');
     ic.classList.toggle('blocked', blocked);
     ic.innerHTML = blocked ? U.icon('alert') : U.icon('check');
-    $('#r-title').textContent = blocked ? 'UJIAN DIHENTIKAN' : 'UJIAN SELESAI';
+    $('#r-title').textContent = blocked ? 'Ujian dihentikan' : 'Ujian selesai';
     $('#r-status').textContent = (r.statusLabel || '') + (r.mode === 'LATIHAN' ? ' · Mode Latihan' : '');
     var kv = [['Nama', r.nama], ['Kelas', r.kelas], ['Mata Pelajaran', r.mapel], ['Ujian', r.ujian]];
     if (r.showScore) kv.push(['Jumlah Soal', r.total]);
@@ -934,7 +934,7 @@
       cleanup();
       clearLocal(sid);
       U.modal({
-        title: 'UJIAN DIHENTIKAN', tone: 'danger', dismissible: false,
+        title: 'Ujian dihentikan', tone: 'danger', dismissible: false,
         body: '<p>Jumlah pelanggaran Anda mencapai batas (' + r.max + '). Ujian dihentikan otomatis dan jawaban yang sudah tersimpan telah dinilai.</p>',
         actions: [{ label: 'Lihat hasil', cls: 'btn-danger', value: true }]
       }).then(function () { showResult(r.result); });

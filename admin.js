@@ -83,7 +83,9 @@
   }
   function statusChip(st) {
     var map = { AKTIF: 'chip-ok', NONAKTIF: '', DRAFT: 'chip-warn', SUBMITTED: 'chip-ok', AUTO_SUBMITTED: 'chip-brand', BLOCKED: 'chip-danger', IN_PROGRESS: 'chip-warn', STARTED: 'chip-warn', LULUS: 'chip-ok', 'BELUM LULUS': 'chip-danger', INFO: 'chip-brand', TINGGI: 'chip-danger', SEDANG: 'chip-warn' };
-    return '<span class="chip ' + (map[st] || '') + '">' + esc(st) + '</span>';
+    var lbl = { AKTIF: 'Aktif', NONAKTIF: 'Nonaktif', DRAFT: 'Draft', SUBMITTED: 'Terkumpul', AUTO_SUBMITTED: 'Auto-kumpul', BLOCKED: 'Diblokir', IN_PROGRESS: 'Berlangsung', STARTED: 'Dimulai', LULUS: 'Lulus', 'BELUM LULUS': 'Belum lulus', INFO: 'Info', TINGGI: 'Tinggi', SEDANG: 'Sedang', LENGKAP: 'Lengkap' };
+    var text = lbl[st] || (st ? String(st).charAt(0).toUpperCase() + String(st).slice(1).toLowerCase() : st);
+    return '<span class="chip ' + (map[st] || '') + '">' + esc(text) + '</span>';
   }
   function num(v) { return v === null || v === undefined || v === '' ? '-' : String(v).replace('.', ','); }
   function copyText(t) {
@@ -106,7 +108,7 @@
     $('#l-school').textContent = c.schoolName || '';
     $('#l-app').textContent = c.appName || 'Sistem Ujian Online';
     $('#a-logo').innerHTML = U.logoHtml(c.logoUrl);
-    $('#a-app').textContent = c.appName || 'SISTEM UJIAN ONLINE';
+    $('#a-app').textContent = c.appName || 'Sistem Ujian Online';
     $('#a-school').textContent = c.schoolName || '';
     var sl = $('#l-student');
     sl.href = './';
