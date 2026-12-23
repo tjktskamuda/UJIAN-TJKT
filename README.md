@@ -38,6 +38,14 @@ Aktifkan GitHub Pages: **Settings → Pages → Deploy from a branch → `main` 
 | `exam.js` | Timer server, autosave, anti-cheating, **jeda otomatis saat koneksi putus** |
 | `admin.js` | Dashboard admin |
 
+## Integritas ujian
+
+- **Satu perangkat per ujian.** Browser siswa membawa kunci acak; server mengikatnya ke sesi. Pindah perangkat perlu izin dari menu Peserta (per siswa 15 menit, per kelas/ujian 60 menit). Bisa dimatikan di Pengaturan → *Kunci ujian ke satu perangkat*.
+- **Soal ditutup** saat jendela/aplikasi lain aktif atau belum layar penuh (bila browser mendukung).
+- **Waktu:** koneksi putus / mati listrik dikembalikan penuh. Meninggalkan halaman lebih dari 2 menit selama jeda, atau menutup halaman saat masih online, tidak dikembalikan.
+- **Catatan pelanggaran** yang terjadi saat offline disimpan di perangkat dan dikirim setelah tersambung.
+- Browser tidak bisa mencegah HP kedua atau foto layar; pengawas tetap diperlukan.
+
 ## Koneksi siswa terputus?
 
 Ujian otomatis **dijeda**: soal disembunyikan dan timer berhenti. Saat internet kembali, siswa melanjutkan **soal yang sama dengan sisa waktu yang sama**. Ini juga berlaku setelah memuat ulang halaman. Setiap jeda tercatat untuk pengawas (menu Pelanggaran, tingkat INFO). Batas total jeda diatur di menu Pengaturan.

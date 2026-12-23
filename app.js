@@ -40,6 +40,24 @@
   U.onNet = function (fn) { netListeners.push(fn); };
   function emitNet(ok, err) { netListeners.forEach(function (fn) { try { fn(ok, err); } catch (e) { /* noop */ } }); }
 
+  /* Kunci perangkat (halaman siswa): tanda acak milik browser ini agar satu ujian hanya bisa dikerjakan di satu perangkat.
+     Disimpan di localStorage + cookie supaya tetap ada bila salah satunya terhapus. */
+  U.deviceKey = function () {
+    var ok = /^[A-Za-z0-9-]{20,64}$/, k = U.store.get('uo_dev'), m;
+    if (!ok.test(k || '')) {
+      m = /(?:^|;\s*)uo_dev=([A-Za-z0-9-]{20,64})/.exec(document.cookie || '');
+      k = m ? m[1] : '';
+    }
+    if (!k) {
+      var a = new Uint8Array(20);
+      (window.crypto || window.msCrypto).getRandomValues(a);
+      k = Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    }
+    U.store.set('uo_dev', k);
+    try { document.cookie = 'uo_dev=' + k + ';max-age=31536000;path=' + location.pathname.replace(/[^\/]*$/, '') + ';SameSite=Lax' + (location.protocol === 'https:' ? ';Secure' : ''); } catch (e) { /* noop */ }
+    return k;
+  };
+
   function request(fn, args, timeoutMs, track) {
     return new Promise(function (resolve, reject) {
       var settled = false, timer = null;
@@ -61,7 +79,7 @@
       reject = function (e) { untrack(); oreject(e); };
       timer = setTimeout(function () { if (ctrl) ctrl.abort(); fail('NETWORK', 'Koneksi ke server terputus.'); }, timeoutMs || 30000);
       fetch(url, {
-        method: 'POST', body: JSON.stringify({ fn: fn, args: args || [] }),
+        method: 'POST', body: JSON.stringify(U.dk ? { fn: fn, args: args || [], dk: U.dk } : { fn: fn, args: args || [] }),
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         redirect: 'follow', cache: 'no-store', credentials: 'omit', signal: ctrl ? ctrl.signal : undefined
       }).then(function (r) {

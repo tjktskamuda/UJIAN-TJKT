@@ -25,8 +25,10 @@ const pg = createPgMock({
   ujian: [{ _row: 1, ujian_id: 'UJN-001', nama_ujian: 'UH Jaringan', mapel_id: 'MPL-001', kelas_id: 'KLS-001', jumlah_soal: 5, durasi_menit: 60, acak_soal: true, acak_pilihan: false, status: 'AKTIF', mode: 'UJIAN', tampilan_hasil: 'NILAI', created_at: '2026-01-03T00:00:00Z' }],
   peserta_ujian: [], jawaban: [], pelanggaran: [], log_aktivitas: [], app_kv: []
 });
-const api = () => { const a = makeApi({ env, fetch: pg.fetch }); registerAll(a); return a; };
-const call = (fn, ...args) => api().dispatch(fn, args);
+const DEV_A = 'a'.repeat(40), DEV_B = 'b'.repeat(40), DEV_C = 'c'.repeat(40);
+const api = (dk) => { const a = makeApi({ env: { ...env, DEVICE_KEY: dk }, fetch: pg.fetch }); registerAll(a); return a; };
+const callAs = (dk, fn, ...args) => api(dk).dispatch(fn, args);
+const call = (fn, ...args) => callAs(DEV_A, fn, ...args);
 let n = 0; const ok = (c, m) => { assert(c, m); console.log('  ✓ ' + m); n++; };
 const D = r => { if (!r.ok) throw new Error('gagal: ' + r.code + ' ' + r.msg); return r.data; };
 
@@ -119,7 +121,7 @@ const D = r => { if (!r.ok) throw new Error('gagal: ' + r.code + ' ' + r.msg); r
   globalThis.fetch = async (u, opt) => { captured = { u: String(u), opt }; return { status: 200, ok: true, text: async () => '' }; };
   try {
     r = D(await call('uploadImage', token, { name: 'Soal 1 (A).png', mimeType: 'image/png', base64: PNG1 }));
-    ok(/\/storage\/v1\/object\/public\/bank-soal\/\d+-\w{6}-soal-1-a\.png$/.test(r.url), 'uploadImage: URL publik bucket benar');
+    ok(/\/storage\/v1\/object\/public\/bank-soal\/\d+-\w{10}\.png$/.test(r.url), 'uploadImage: URL publik bucket benar, tanpa nama file asli');
     ok(captured && /\/storage\/v1\/object\/bank-soal\//.test(captured.u) && captured.opt.method === 'POST' && captured.opt.body instanceof Uint8Array, 'uploadImage: POST bytes ke Storage API');
     ok(captured.opt.headers['Content-Type'] === 'image/png' && /^Bearer /.test(captured.opt.headers.Authorization), 'uploadImage: header mime + service key');
     let bad = await call('uploadImage', token, { name: 'x.txt', mimeType: 'text/plain', base64: PNG1 });
@@ -127,6 +129,90 @@ const D = r => { if (!r.ok) throw new Error('gagal: ' + r.code + ' ' + r.msg); r
     let noauth = await call('uploadImage', 'token-palsu', { name: 'a.png', mimeType: 'image/png', base64: PNG1 });
     ok(!noauth.ok && noauth.code === 'AUTH', 'uploadImage: token palsu ditolak (AUTH)');
   } finally { globalThis.fetch = realFetch; }
+
+  // ---- integritas ujian ----
+  const RD = Date; let off = 0;
+  globalThis.Date = class extends RD { constructor(...a) { if (a.length) super(...a); else super(RD.now() + off); } static now() { return RD.now() + off; } };
+  const MIN = 60000; const later = m => { off += m * MIN; };
+  const roster = D(await call('getStudents', token, {})).items;
+  const byName = n => roster.find(x => (x.nama || x.Nama_Siswa) === n);
+  const idOf = n => byName(n).id || byName(n).Siswa_ID;
+  const P = n => ({ mapelId: 'MPL-001', kelasId: 'KLS-001', nama: n, siswaId: idOf(n) });
+  const viol = (sidX, t) => pg.tables.pelanggaran.filter(v => v.session_id === sidX && v.jenis_pelanggaran === t);
+
+  r = await callAs('', 'startExam', P('Ani'));
+  ok(!r.ok && r.code === 'RELOAD', 'halaman versi lama tanpa kunci perangkat → diminta muat ulang');
+  const two = await Promise.all([callAs(DEV_A, 'startExam', P('Ani')), callAs(DEV_A, 'startExam', P('Ani'))]);
+  ok(D(two[0]).sessionId === D(two[1]).sessionId, 'dua klik mulai bersamaan → tetap satu sesi');
+  const sa = two[0].data.sessionId;
+  const qa = D(await callAs(DEV_A, 'getExamSession', sa)).questions;
+  for (const [fn, ...a] of [['getExamSession', sa], ['saveAnswersBatch', sa, { [qa[0].id]: 'B' }, Date.now()], ['submitExam', sa, {}, 'manual'], ['resumeExam', sa, 9000, {}, 0, 0], ['getQuestion', sa, 1], ['logViolation', sa, 'TAB_HIDDEN', '', Date.now()], ['getStudentResult', sa]]) {
+    r = await callAs(DEV_B, fn, ...a); ok(!r.ok && r.code === 'DEVICE', 'perangkat lain ditolak: ' + fn);
+  }
+  r = await callAs(DEV_B, 'startExam', P('Ani'));
+  ok(!r.ok && r.code === 'DEVICE', 'memulai ulang dengan nama yang sama di perangkat lain ditolak');
+  ok(viol(sa, 'PERANGKAT_LAIN').length === 1, 'percobaan perangkat lain tercatat sekali per menit');
+  ok(Object.keys(D(await callAs(DEV_A, 'getExamSession', sa)).answers).length === 0, 'jawaban dari perangkat lain tidak masuk');
+  r = await callAs(DEV_A, 'startExam', P('Doni'));
+  ok(!r.ok && r.code === 'DEVICE_BUSY', 'perangkat yang masih mengerjakan tidak bisa memulai atas nama lain');
+
+  // izin pengawas
+  ok(D(await call('adminAllowDevice', token, sa)).minutes === 15, 'adminAllowDevice: izin 15 menit');
+  ok((await callAs(DEV_A, 'getExamSession', sa)).ok, 'perangkat lama masih bisa selama izin belum dipakai');
+  ok(D(await callAs(DEV_B, 'startExam', P('Ani'))).resumed === true, 'perangkat baru melanjutkan sesi yang sama');
+  r = await callAs(DEV_A, 'getExamSession', sa);
+  ok(!r.ok && r.code === 'DEVICE' && viol(sa, 'PINDAH_PERANGKAT').length === 1, 'setelah pindah, perangkat lama tidak berlaku');
+  r = await callAs(DEV_C, 'getExamSession', sa);
+  ok(!r.ok && r.code === 'DEVICE', 'izin hanya berlaku untuk satu perpindahan');
+  r = await call('adminAllowDeviceAll', token, {});
+  ok(!r.ok && r.code === 'VALIDATION', 'izin massal wajib memilih ujian/kelas');
+  ok(D(await call('adminAllowDeviceAll', token, { kelasId: 'KLS-001' })).opened === 1, 'izin massal: 1 sesi berjalan');
+  later(61);
+  r = await callAs(DEV_C, 'getExamSession', sa);
+  ok(!r.ok && r.code === 'DEVICE', 'izin kedaluwarsa setelah 60 menit');
+  r = await callAs(DEV_A, 'adminAllowDevice', 'token-palsu', sa);
+  ok(!r.ok && r.code === 'AUTH', 'izin pindah perangkat hanya untuk admin');
+  D(await callAs(DEV_B, 'submitExam', sa, {}, 'manual', [['TAB_HIDDEN', 'x'], ['PINDAH_PERANGKAT', 'palsu'], ['constructor', 'x'], 'rusak']));
+  ok(viol(sa, 'TAB_HIDDEN').length === 1 && viol(sa, 'PINDAH_PERANGKAT').length === 1, 'pelanggaran tertunda ikut tercatat saat dikumpulkan, jenis khusus server ditolak');
+
+  // jeda koneksi
+  const tk2 = D(await call('adminLogin', 'admin123')).token;
+  const sd = D(await callAs(DEV_B, 'startExam', P('Doni'))).sessionId;
+  ok(viol(sd, 'PERANGKAT_BERGANTIAN').length === 1, 'perangkat yang dipakai bergantian ditandai');
+  let g = D(await callAs(DEV_B, 'getExamSession', sd)); const d0 = g.deadline;
+  await callAs(DEV_B, 'saveAnswersBatch', sd, {}, Date.now());
+  later(10);
+  r = D(await callAs(DEV_B, 'resumeExam', sd, 10 * MIN, {}, 0, Date.now() - 10 * MIN));
+  ok(Math.abs(r.deadline - d0 - 10 * MIN) < 3000, 'koneksi putus 10 menit, halaman tetap terbuka → waktu kembali penuh');
+  const d1 = r.deadline; later(10);
+  r = D(await callAs(DEV_B, 'resumeExam', sd, 10 * MIN, {}, 8 * MIN, Date.now() - 10 * MIN));
+  ok(Math.abs(r.deadline - d1 - 4 * MIN) < 3000, 'jeda 10 menit, 8 menit di luar halaman → kembali 4 menit (toleransi 2 menit)');
+  const d2 = r.deadline; later(5);
+  g = D(await callAs(DEV_B, 'getExamSession', sd, { closedAt: Date.now() - 5 * MIN }));
+  ok(g.deadline === d2 && g.compensated === 0, 'halaman ditutup sendiri saat online → waktu tetap berjalan');
+  later(5);
+  g = D(await callAs(DEV_B, 'getExamSession', sd, {}));
+  ok(Math.abs(g.deadline - d2 - 5 * MIN) < 3000, 'mati listrik (tanpa tanda ditutup) → waktu kembali penuh');
+  const ans5 = {}; g.questions.forEach(q => { ans5[q.id] = 'A'; });
+  D(await callAs(DEV_B, 'saveAnswersBatch', sd, ans5, Date.now()));
+  ok(viol(sd, 'JAWABAN_BORONGAN').length === 1, 'jawaban borongan ditandai');
+
+  // saklar pengaturan
+  D(await call('saveSettings', tk2, { KUNCI_PERANGKAT: 'FALSE' })); later(1);
+  ok((await callAs(DEV_C, 'getExamSession', sd)).ok, 'kunci perangkat dimatikan dari Pengaturan → bebas pindah');
+  D(await call('saveSettings', tk2, { KUNCI_PERANGKAT: 'TRUE' })); later(1);
+  ok(!(await callAs(DEV_C, 'getExamSession', sd)).ok, 'dinyalakan lagi → terkunci lagi');
+
+  // pembahasan latihan ditahan selama ujian mapel yang sama terbuka
+  pg.seed({ ujian: [{ ujian_id: 'UJN-900', nama_ujian: 'Latihan', mapel_id: 'MPL-001', kelas_id: 'KLS-002', jumlah_soal: 3, durasi_menit: 30, status: 'AKTIF', mode: 'LATIHAN', tampilan_hasil: 'LENGKAP', izinkan_ulang: true }] }); later(1);
+  const L = { mapelId: 'MPL-001', kelasId: 'KLS-002', nama: 'Citra Dewi', ujianId: 'UJN-900' };
+  const s1 = D(await callAs(DEV_C, 'startExam', L)).sessionId;
+  r = D(await callAs(DEV_C, 'submitExam', s1, {}, 'manual'));
+  ok(!r.showReview && !r.review?.length && /ditahan/.test(r.message), 'latihan: pembahasan ditahan selama ujian mapel sama terbuka');
+  pg.tables.ujian.find(u => u.ujian_id === 'UJN-001').status = 'NONAKTIF'; later(1);
+  r = D(await callAs(DEV_C, 'getStudentResult', s1));
+  ok(r.showReview && r.review.length === 3, 'latihan: pembahasan muncul lagi setelah ujian ditutup');
+  globalThis.Date = RD;
 
   console.log('\nSEMUA ' + n + ' UJI FITUR LULUS');
 })().catch(e => { console.error('GAGAL:', e && e.stack ? e.stack : e); process.exit(1); });

@@ -1123,7 +1123,7 @@
   RENDER.peserta = function (c) {
     var st = A.st.peserta = Object.assign({ page: 1, ujianId: '', kelasId: '', status: '', nama: '', auto: true }, A.st.peserta || {});
     c.innerHTML = head('Peserta Ujian', 'Pantau peserta yang sedang mengerjakan, paksa selesai, atau izinkan mengulang.',
-      '<button class="btn btn-outline" id="ps-refresh">' + icon('refresh') + 'Muat ulang</button>') +
+      '<button class="btn btn-outline" id="ps-devall">' + icon('phone') + 'Izin pindah perangkat</button><button class="btn btn-outline" id="ps-refresh">' + icon('refresh') + 'Muat ulang</button>') +
       '<div class="card toolbar">' +
       '<div class="field"><label>Ujian</label><select class="select" id="ps-ujian">' + opts(A.refs.ujian, 'id', 'nama', st.ujianId, 'Semua ujian') + '</select></div>' +
       '<div class="field"><label>Kelas</label><select class="select" id="ps-kelas">' + opts(A.refs.kelas, 'id', 'nama', st.kelasId, 'Semua kelas') + '</select></div>' +
@@ -1135,6 +1135,7 @@
     ['ujian', 'kelas', 'status'].forEach(function (k) { $('#ps-' + k).addEventListener('change', function () { st[k === 'ujian' ? 'ujianId' : k === 'kelas' ? 'kelasId' : 'status'] = this.value; reload(); }); });
     $('#ps-nama').addEventListener('input', U.debounce(function () { st.nama = $('#ps-nama').value.trim(); reload(); }, 400));
     $('#ps-refresh').addEventListener('click', loadPeserta);
+    $('#ps-devall').addEventListener('click', allowDeviceAll);
     $('#ps-auto').addEventListener('change', function () { st.auto = this.checked; setAuto(); });
     $('#ps-list').addEventListener('click', pesertaActions);
     function setAuto() { clearTimers(); if (st.auto) A.timers.push(setInterval(function () { if (!document.querySelector('.modal-wrap')) loadPeserta(true); }, 30000)); }
@@ -1158,7 +1159,7 @@
               '<td class="num" data-label="Pelanggaran">' + (p.vc ? '<span class="chip chip-danger">' + p.vc + '</span>' : '0') + '</td>' +
               '<td class="num" data-label="Nilai"><b>' + num(p.nilai) + '</b></td>' +
               '<td class="act"><button class="btn btn-outline btn-sm" data-p="detail">' + icon('eye') + 'Detail</button> ' +
-              (running ? '<button class="btn btn-outline btn-sm" data-p="force">Paksa selesai</button>' :
+              (running ? '<button class="btn btn-outline btn-sm" data-p="device">Pindah perangkat</button> <button class="btn btn-outline btn-sm" data-p="force">Paksa selesai</button>' :
                 (p.retakeAllowed ? '<span class="chip">Boleh ulang</span>' : '<button class="btn btn-outline btn-sm" data-p="retake">Izinkan ulang</button>')) + '</td></tr>';
           }).join('') + '</tbody></table></div>' + pager(r.page, r.pages, r.total) : emptyState('Belum ada peserta.', 'users'));
       bindPager(box, function (p) { st.page = p; loadPeserta(); });
@@ -1175,9 +1176,24 @@
       var hide = U.loading('Menghitung nilai...');
       call('adminForceSubmit', sid).then(function (r) { hide(); toast('Sesi diselesaikan. Nilai: ' + r.score, 'ok'); loadPeserta(); }, function (e) { hide(); showErr(e); });
     });
+    else if (act === 'device') U.confirm('Izinkan pindah perangkat?', '<p>Dalam 15 menit ke depan, <b>' + esc(p.nama) + '</b> dapat melanjutkan ujiannya di perangkat lain dengan memilih namanya lagi. Setelah itu perangkat lama tidak bisa dipakai.</p>', 'Izinkan').then(function (ok) {
+      if (!ok) return;
+      call('adminAllowDevice', sid).then(function (r) { toast('Izin dibuka selama ' + r.minutes + ' menit.', 'ok'); }, showErr);
+    });
     else if (act === 'retake') U.confirm('Izinkan mengulang?', '<p><b>' + esc(p.nama) + '</b> dapat memulai ujian ini lagi. Hasil sesi lama tetap tersimpan di rekap.</p>', 'Izinkan').then(function (ok) {
       if (!ok) return;
       call('adminAllowRetake', sid).then(function () { toast('Siswa dapat mengulang ujian.', 'ok'); loadPeserta(); }, showErr);
+    });
+  }
+  /** Untuk satu kelas/ujian sekaligus, mis. setelah listrik lab padam dan browser kehilangan tanda perangkatnya. */
+  function allowDeviceAll() {
+    var st = A.st.peserta;
+    if (!st.ujianId && !st.kelasId) { toast('Pilih ujian atau kelas dahulu.', 'warn'); return; }
+    U.confirm('Izinkan pindah perangkat untuk semua?', '<p>Semua siswa yang sedang mengerjakan pada ujian/kelas terpilih dapat berpindah perangkat selama 60 menit. Gunakan setelah listrik padam atau komputer lab dimulai ulang.</p>', 'Izinkan semua').then(function (ok) {
+      if (!ok) return;
+      call('adminAllowDeviceAll', { ujianId: st.ujianId, kelasId: st.kelasId }).then(function (r) {
+        toast(r.opened ? 'Izin dibuka untuk ' + r.opened + ' siswa selama ' + r.minutes + ' menit.' : 'Tidak ada sesi berjalan yang terkunci ke perangkat.', r.opened ? 'ok' : 'warn');
+      }, showErr);
     });
   }
   function sessionDetail(sid) {
@@ -1214,7 +1230,7 @@
     if (fields.indexOf('nama') >= 0) h += '<div class="field"><label>Nama siswa</label><input class="input" type="search" id="' + prefix + '-nama" value="' + esc(f.nama || '') + '" placeholder="Cari nama"></div>';
     if (fields.indexOf('lulus') >= 0) h += '<div class="field"><label>Status</label><select class="select" id="' + prefix + '-lulus">' + opts([{ v: 'LULUS', l: 'LULUS' }, { v: 'BELUM', l: 'BELUM LULUS' }], 'v', 'l', f.lulus, 'Semua') + '</select></div>';
     if (fields.indexOf('jenis') >= 0) h += '<div class="field"><label>Jenis</label><select class="select" id="' + prefix + '-jenis"><option value="">Semua jenis</option>' +
-      ['TAB_HIDDEN', 'FOCUS_LOST', 'FULLSCREEN_EXIT', 'SCREENSHOT_KEY', 'COPY_ATTEMPT', 'DEVTOOLS_KEY'].map(function (j) { return '<option' + (f.jenis === j ? ' selected' : '') + '>' + j + '</option>'; }).join('') + '</select></div>';
+      [['TAB_HIDDEN', 'Meninggalkan halaman'], ['FOCUS_LOST', 'Fokus hilang'], ['FULLSCREEN_EXIT', 'Keluar layar penuh'], ['SCREENSHOT_KEY', 'Tangkapan layar'], ['COPY_ATTEMPT', 'Menyalin / menempel'], ['DEVTOOLS_KEY', 'Pintasan terlarang'], ['PAGE_CLOSED', 'Halaman ditutup / dimuat ulang'], ['LAYAR_TERBAGI', 'Layar terbagi'], ['LAYAR_KEDUA', 'Layar tambahan'], ['PERANGKAT_LAIN', 'Perangkat lain ditolak'], ['PINDAH_PERANGKAT', 'Pindah perangkat (diizinkan)'], ['PERANGKAT_BERGANTIAN', 'Perangkat dipakai bergantian'], ['JAWABAN_BORONGAN', 'Jawaban borongan'], ['KIRIM_TERLAMBAT', 'Dikirim terlambat'], ['KONEKSI_TERPUTUS', 'Koneksi terputus']].map(function (j) { return '<option value="' + j[0] + '"' + (f.jenis === j[0] ? ' selected' : '') + '>' + j[1] + '</option>'; }).join('') + '</select></div>';
     return h + '</div>';
   }
   function readFilters(prefix, root) {
@@ -1409,6 +1425,7 @@
         '<section class="card set-group"><h3>Anti-cheating & waktu</h3><div class="grid-2">' +
         '<div class="field"><label>Maksimum pelanggaran (default)</label><input class="input" type="number" id="s-MAX_VIOLATIONS" value="' + esc(v.MAX_VIOLATIONS) + '"></div>' +
         sw('s-AUTO_STOP_ON_MAX', 'Hentikan otomatis saat batas tercapai', b('AUTO_STOP_ON_MAX')) + '</div>' +
+        sw('s-KUNCI_PERANGKAT', 'Kunci ujian ke satu perangkat', b('KUNCI_PERANGKAT'), 'Ujian yang sudah dimulai tidak bisa dibuka di perangkat lain tanpa izin dari menu Peserta') +
         sw('s-AUTO_SUBMIT', 'Auto-submit sesi yang ditinggalkan', b('AUTO_SUBMIT'), 'Server mengumpulkan sesi saat waktu habis (perlu trigger installTriggers)') +
         '<div class="grid-2">' + sw('s-OFFLINE_PAUSE', 'Jeda otomatis saat koneksi siswa terputus', b('OFFLINE_PAUSE'), 'Siswa melanjutkan dengan soal & sisa waktu yang sama setelah internet kembali') +
         '<div class="field"><label>Batas total jeda per siswa (menit, 1–240)</label><input class="input" type="number" min="1" max="240" id="s-OFFLINE_MAX_PAUSE_MINUTES" value="' + esc(v.OFFLINE_MAX_PAUSE_MINUTES) + '"><span class="help">Lewat dari ini, sesi yang terputus dikumpulkan otomatis.</span></div></div></section>' +

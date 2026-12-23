@@ -49,13 +49,13 @@ const DEFAULT_CONFIG = [
   ['AUTO_STOP_ON_MAX', 'FALSE', ''], ['AUTO_SUBMIT', 'TRUE', ''], ['DEFAULT_TAMPILAN_HASIL', 'NILAI', ''],
   ['DEFAULT_MODE', 'UJIAN', ''], ['FINISH_MESSAGE', 'Terima kasih. Jawaban Anda telah tersimpan. Silakan tunggu arahan pengawas.', ''],
   ['OFFLINE_PAUSE', 'TRUE', ''], ['OFFLINE_MAX_PAUSE_MINUTES', '300', ''], ['TEMA_LATAR', 'SUTRA', ''],
-  ['EFEK_KACA', 'OPTIK', ''], ['COLLECT_DEVICE_INFO', 'FALSE', ''], ['ADMIN_SESSION_MINUTES', '120', ''],
+  ['EFEK_KACA', 'OPTIK', ''], ['KUNCI_PERANGKAT', 'TRUE', ''], ['COLLECT_DEVICE_INFO', 'FALSE', ''], ['ADMIN_SESSION_MINUTES', '120', ''],
   ['ADMIN_PASSWORD', '(hash)', ''], ['APP_VERSION', APP_VERSION, '']
 ];
 const EDITABLE_CONFIG = ['APP_NAME', 'SCHOOL_NAME', 'LOGO_URL', 'DEFAULT_DURATION', 'DEFAULT_QUESTION_COUNT', 'KKM',
   'DEFAULT_ACAK_SOAL', 'DEFAULT_ACAK_PILIHAN', 'MAX_VIOLATIONS', 'AUTO_STOP_ON_MAX', 'AUTO_SUBMIT',
   'DEFAULT_TAMPILAN_HASIL', 'DEFAULT_MODE', 'FINISH_MESSAGE', 'COLLECT_DEVICE_INFO', 'ADMIN_SESSION_MINUTES',
-  'OFFLINE_PAUSE', 'OFFLINE_MAX_PAUSE_MINUTES', 'TEMA_LATAR', 'EFEK_KACA'];
+  'OFFLINE_PAUSE', 'OFFLINE_MAX_PAUSE_MINUTES', 'TEMA_LATAR', 'EFEK_KACA', 'KUNCI_PERANGKAT'];
 
 const SESSION_STATUS = { STARTED: 'STARTED', IN_PROGRESS: 'IN_PROGRESS', SUBMITTED: 'SUBMITTED', AUTO_SUBMITTED: 'AUTO_SUBMITTED', BLOCKED: 'BLOCKED' };
 const FINAL_STATUSES = ['SUBMITTED', 'AUTO_SUBMITTED', 'BLOCKED'];
@@ -381,8 +381,8 @@ export function makeApi({ env, fetch }) {
   async function cachePutJSON_(key, obj, ttlSec) { await cache_.put(key, JSON.stringify(obj), ttlSec); }
   async function cacheDel_(key) { await cache_.remove(key); }
   async function seedSalt_() { let s = await props_.get('SEED_SALT'); if (!s) { s = uuid_(); await props_.set({ SEED_SALT: s }); } return s; }
-  async function withLock_(fn, waitMs) {
-    const token = uuid_(); const key = 'LOCK_SCRIPT'; const lease = 30000; const deadline = Date.now() + (waitMs || 20000);
+  async function withLock_(fn, waitMs, lockKey) {
+    const token = uuid_(); const key = lockKey || 'LOCK_SCRIPT'; const lease = 30000; const deadline = Date.now() + (waitMs || 20000);
     for (;;) {
       await sb_('delete', KV + '?k=eq.' + key + '&exp=lt.' + encodeURIComponent(new Date().toISOString()), { headers: { Prefer: 'return=minimal' } }).catch(() => {});
       const r = (await sb_('post', KV + '?on_conflict=k', { body: [{ k: key, v: token, exp: new Date(Date.now() + lease).toISOString() }], headers: { Prefer: 'resolution=ignore-duplicates,return=representation' } })) || [];
@@ -511,7 +511,7 @@ export function makeApi({ env, fetch }) {
     sb_, readObjects_, readColumns_, readLast_, findObj_, readRowObj_, readCells_, findRows_, findRow_,
     appendObjects_, appendObjectAtomic_, updateRow_, setCell_, updateRowUnlessIn_, deleteWhere_, inFilter_,
     deleteWhereIn_, updateWhereIn_, deleteRow_, nextSeqId_, bumpMemo_, cachedObjects_,
-    props_, cache_, withLock_, normalizeImageUrl_, driveFileId_, logActivity_,
+    props_, cache_, kvGet_, kvSet_, withLock_, normalizeImageUrl_, driveFileId_, logActivity_,
     getConfigMap_, configMap_, ensureConfig_, cfg_, cfgNum_, cfgBool_, normTema_, getPublicConfig_,
     hashPassword_, requireAdmin_, adminApi_, respond_,
     clearMemo_, cacheGetJSON_, cachePutJSON_, cacheDel_, seedSalt_,
@@ -554,7 +554,7 @@ export function registerAll(api) {
     readObjects_, readColumns_, readLast_, findObj_, readRowObj_, readCells_, findRows_, findRow_,
     appendObjects_, appendObjectAtomic_, updateRow_, setCell_, updateRowUnlessIn_, deleteWhere_,
     deleteWhereIn_, updateWhereIn_, deleteRow_, nextSeqId_, bumpMemo_, cachedObjects_, clearMemo_,
-    props_, withLock_, normalizeImageUrl_, driveFileId_, logActivity_,
+    props_, kvGet_, kvSet_, sha256Hex_, withLock_, normalizeImageUrl_, driveFileId_, logActivity_,
     getConfigMap_, configMap_, cfg_, cfgNum_, cfgBool_, normTema_, getPublicConfig_,
     adminApi_, respond_, cacheGetJSON_, cachePutJSON_, cacheDel_, seedSalt_, env
   } = c;
@@ -811,8 +811,8 @@ export function registerAll(api) {
     catch (e) { throw new AppError('Data gambar tidak valid.', 'VALIDATION'); }
     if (!bytes.length) throw new AppError('File gambar kosong.', 'VALIDATION');
     if (bytes.length > IMG_MAX_BYTES) throw new AppError('Ukuran gambar maksimal 2 MB.', 'VALIDATION');
-    const safe = (String(file.name || '').toLowerCase().replace(/\.[^.]*$/, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'gambar');
-    const path = Date.now() + '-' + randomCode_(6) + '-' + safe + '.' + IMG_TYPES[mime];
+    // Nama file asli sengaja tidak dipakai: URL gambar terlihat siswa dan bisa membocorkan petunjuk jawaban.
+    const path = Date.now() + '-' + randomCode_(10) + '.' + IMG_TYPES[mime];
     const base = String(env.SUPABASE_URL || '').replace(/\/+$/, '');
     const key = env.SUPABASE_SERVICE_ROLE_KEY;
     const res = await fetch(base + '/storage/v1/object/' + IMG_BUCKET + '/' + encodeURIComponent(path), {
@@ -943,6 +943,41 @@ export function registerAll(api) {
     await cacheSession_(s);
     return s;
   }
+  /* ---------- Integritas ujian: satu sesi = satu perangkat ----------
+     Browser siswa membawa kunci acak (dk). Hash-nya diikat ke sesi saat ujian dimulai (app_kv DEV_<sid>).
+     Pindah perangkat hanya bisa setelah pengawas membuka izin dari menu Peserta. */
+  const DEV_TTL_MS = 30 * 86400000;
+  const deviceLockOn_ = () => cfgBool_('KUNCI_PERANGKAT');
+  function deviceHash_() { const k = String(env.DEVICE_KEY || ''); return /^[A-Za-z0-9-]{20,64}$/.test(k) ? sha256Hex_('dev|' + k).slice(0, 32) : ''; }
+  async function deviceRec_(sid) { return safeJson_(await kvGet_('DEV_' + sid), null); }
+  const bindDevice_ = (sid, h, prev) => kvSet_('DEV_' + sid, JSON.stringify({ h, open: 0, prev: prev || '' }), Date.now() + DEV_TTL_MS);
+  async function flag_(s, type, detail, everySec) {
+    try {
+      const k = 'flag_' + s.sid + '_' + type;
+      if (everySec) { if (await c.cache_.get(k)) return; await c.cache_.put(k, '1', everySec); }
+      const vt = VIOLATION_TYPES[type];
+      await appendObjectAtomic_(SHEET.PELANGGARAN, { Violation_ID: 'V-' + Date.now().toString(36).toUpperCase() + '-' + randomCode_(3), Session_ID: s.sid, Nama_Siswa: s.nama, Jenis_Pelanggaran: type, Timestamp: new Date(), Detail: vt.label + (detail ? ' — ' + detail : ''), Severity: vt.severity });
+    } catch (e) { /* pencatatan tidak boleh menggagalkan ujian */ }
+  }
+  async function checkDevice_(s) {
+    if (!deviceLockOn_()) return;
+    const rec = await deviceRec_(s.sid);
+    if (!rec || !rec.h) return;                       // sesi latihan / dibuat sebelum fitur ini ada
+    const h = deviceHash_();
+    if (h && h === rec.h) return;
+    if (h && num_(rec.open, 0) > Date.now()) {        // izin pengawas masih berlaku → perangkat ini menjadi pemilik sesi
+      await bindDevice_(s.sid, h, rec.h);
+      await flag_(s, 'PINDAH_PERANGKAT', '');
+      return;
+    }
+    if (!h || h !== rec.prev) await flag_(s, 'PERANGKAT_LAIN', '', 60); // perangkat lama setelah pindah resmi tidak dicatat
+    throw new AppError('Ujian ini sedang dikerjakan di perangkat lain. Jika ini ujian Anda, minta pengawas membuka izin pindah perangkat, lalu coba lagi.', 'DEVICE');
+  }
+  async function loadStudentSession_(sid) { const s = await loadSession_(sid); await checkDevice_(s); return s; }
+  /** Autosave mengirim 1–2 jawaban sekali jalan; kiriman borongan ditandai agar bisa diperiksa pengawas. */
+  const BULK_ANSWERS = 5;
+  const flagBulk_ = (s, changed) => changed >= BULK_ANSWERS ? flag_(s, 'JAWABAN_BORONGAN', changed + ' jawaban masuk dalam satu kiriman', 60) : null;
+
   async function syncStatus_(s) {
     const ck = 'SYNC_' + s.sid;
     try { if (await c.cache_.get(ck)) return s; await c.cache_.put(ck, '1', 30); } catch (e) { /* tetap cek db */ }
@@ -970,12 +1005,14 @@ export function registerAll(api) {
   async function lastSeen_(s) { let v = 0; try { v = Number(await c.cache_.get('SEEN_' + s.sid)) || 0; } catch (e) { v = 0; } return Math.max(v, s.lastSeen || 0, s.start || 0); }
   async function hardLimit_(s) { const base = s.deadline + GRACE_MS; if (!pauseEnabled_()) return base; return (await lastSeen_(s)) >= s.deadline ? base : base + pauseAllowance_(s); }
   function fmtDur_(ms) { const t = Math.round((ms || 0) / 1000), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), d = t % 60; return [h ? h + ' jam' : '', m ? m + ' menit' : '', (d || (!h && !m)) ? d + ' detik' : ''].filter(Boolean).join(' '); }
+  const HIDDEN_FREE_MS = 2 * 60 * 1000;
   async function applyPause_(s, o) {
     o = o || {};
     const raw = Math.floor(num_(o.claimMs, 0));
     const hasClaim = raw >= PAUSE_MIN_MS;
     if (!pauseEnabled_() || isFinal_(s.status) || (!hasClaim && !o.auto)) return 0;
     if (!hasClaim && Date.now() - (await lastSeen_(s)) < AUTO_RESUME_MIN_MS) return 0;
+    if (!hasClaim && num_(o.closedAt, 0) > 0) return 0; // halaman ditutup sendiri saat masih online: waktu tetap berjalan, sama seperti berpindah aplikasi
     const r = await withLock_(async () => {
       const now = Date.now();
       const cells = await readCells_(SHEET.PESERTA, s.row, ['Status', 'Deadline', 'Paused_Ms', 'Pause_Count', 'Last_Seen']);
@@ -996,7 +1033,7 @@ export function registerAll(api) {
         if (gap < AUTO_RESUME_MIN_MS) { await markSeen_(s, now); return null; }
         claim = gap; kind = 'TERPUTUS';
       }
-      const eff = claim;
+      const eff = claim - Math.max(0, hidden - HIDDEN_FREE_MS); // sesuai aturan di layar jeda: waktu di luar halaman tidak dikembalikan (toleransi 2 menit)
       if (seen >= s.deadline || eff < PAUSE_MIN_MS) { await markSeen_(s, now); return null; }
       const comp = Math.min(eff, gap, pauseAllowance_(s));
       if (comp < 1000) { await markSeen_(s, now); return null; }
@@ -1009,10 +1046,10 @@ export function registerAll(api) {
     if (!r) return 0;
     const closed = num_(o.closedAt, 0);
     const detail = r.kind === 'JEDA'
-      ? 'Koneksi terputus ' + fmtDur_(r.claim) + '; waktu dikembalikan ' + fmtDur_(r.comp) + (r.hidden >= 1000 ? '; selama jeda halaman tidak terlihat ' + fmtDur_(r.hidden) + ' (layar mati / membuka aplikasi lain)' : '')
-      : 'Ujian terhenti ' + fmtDur_(r.claim) + ' lalu dibuka lagi' + (closed > 0 ? ' (halaman sempat DITUTUP oleh browser/siswa)' : ' (terputus mendadak: mati listrik / perangkat mati / internet)') + '; waktu dikembalikan ' + fmtDur_(r.comp);
+      ? 'Koneksi terputus ' + fmtDur_(r.claim) + '; waktu dikembalikan ' + fmtDur_(r.comp) + (r.hidden >= 1000 ? '; selama jeda halaman tidak terlihat ' + fmtDur_(r.hidden) + ' (layar mati / membuka aplikasi lain)' : '') + (closed > 0 ? '; halaman sempat ditutup / dimuat ulang' : '')
+      : 'Ujian terhenti ' + fmtDur_(r.claim) + ' lalu dibuka lagi' + ' (terputus mendadak: mati listrik / perangkat mati / internet)' + '; waktu dikembalikan ' + fmtDur_(r.comp);
     try {
-      await appendObjectAtomic_(SHEET.PELANGGARAN, { Violation_ID: 'V-' + Date.now().toString(36).toUpperCase() + '-' + randomCode_(3), Session_ID: s.sid, Nama_Siswa: s.nama, Jenis_Pelanggaran: 'KONEKSI_TERPUTUS', Timestamp: new Date(r.now), Detail: detail + (r.comp < r.claim ? ' (dibatasi)' : ''), Severity: 'INFO' });
+      await appendObjectAtomic_(SHEET.PELANGGARAN, { Violation_ID: 'V-' + Date.now().toString(36).toUpperCase() + '-' + randomCode_(3), Session_ID: s.sid, Nama_Siswa: s.nama, Jenis_Pelanggaran: 'KONEKSI_TERPUTUS', Timestamp: new Date(r.now), Detail: detail + (r.comp < r.claim ? ' (dibatasi)' : '') + (s.pauseCount >= 3 ? '; jeda ke-' + s.pauseCount : ''), Severity: s.pauseCount >= 3 || r.hidden > HIDDEN_FREE_MS ? 'SEDANG' : 'INFO' });
     } catch (e) { /* log jeda gagal */ }
     await logActivity_(s.nama, r.kind === 'JEDA' ? 'JEDA_KONEKSI' : 'LANJUT_SETELAH_TERPUTUS', s.sid + ' · ' + fmtDur_(r.comp));
     return r.comp;
@@ -1042,8 +1079,12 @@ export function registerAll(api) {
       return { no: i + 1, id: q.id, type: q.type, text: q.text, img: q.img, opts: String(a[1]).split('').filter(k => q[k]).map(k => ({ k, t: q[k] })) };
     });
   }
-  const startExam = (p) => respond_(async () => {
+  const startExam = (p) => respond_(() => {
     p = p || {};
+    const who = [p.kelasId, p.mapelId, p.siswaId || normName_(p.nama)].join('|');
+    return withLock_(() => startExam_(p), 20000, 'LOCK_START_' + sha256Hex_(who).slice(0, 24)); // dua klik / dua perangkat tidak bisa membuat dua sesi
+  }, 'student');
+  async function startExam_(p) {
     const mapel = (await activeMapel_()).find(m => String(m.Mapel_ID) === String(p.mapelId));
     if (!mapel) throw new AppError('Mata pelajaran tidak valid.', 'VALIDATION');
     const kelas = (await activeKelas_()).find(k => String(k.Kelas_ID) === String(p.kelasId));
@@ -1062,6 +1103,10 @@ export function registerAll(api) {
     exams.sort((a, b) => b.createdAt - a.createdAt);
     const ex = exams[0];
     const nameKey = [ex.id, kelas.Kelas_ID, normName_(nama)].join('|');
+    const lock = deviceLockOn_() && ex.mode === 'UJIAN';
+    const dev_ = deviceHash_();
+    if (lock && !dev_) throw new AppError('Halaman ujian ini versi lama. Muat ulang halaman, lalu mulai lagi.', 'RELOAD');
+    const devKey = 'DEVX_' + ex.id + '_' + dev_;
     let prevRows = await findRows_(SHEET.PESERTA, 'Name_Key', nameKey);
     if (siswaId) {
       (await readColumns_(SHEET.PESERTA, ['Session_ID'], 'siswa_id=eq.' + encodeURIComponent(siswaId) + '&ujian_id=eq.' + encodeURIComponent(ex.id))).forEach(r => { if (prevRows.indexOf(r._row) < 0) prevRows.push(r._row); });
@@ -1070,10 +1115,23 @@ export function registerAll(api) {
     for (let i = prevRows.length - 1; i >= 0; i--) {
       const prev = sessionFromObj_(await readRowObj_(SHEET.PESERTA, prevRows[i]));
       if (!isFinal_(prev.status)) {
-        if (now <= (await hardLimit_(prev))) { await cacheSession_(prev); await logActivity_(nama, 'LANJUT_UJIAN', prev.sid); return { sessionId: prev.sid, resumed: true }; }
+        if (now <= (await hardLimit_(prev))) { if (lock) { if (await deviceRec_(prev.sid)) await checkDevice_(prev); else await bindDevice_(prev.sid, dev_); await kvSet_(devKey, JSON.stringify({ sid: prev.sid, nama }), now + DEV_TTL_MS); } await cacheSession_(prev); await logActivity_(nama, 'LANJUT_UJIAN', prev.sid); return { sessionId: prev.sid, resumed: true }; }
         await finalizeSession_(prev, SESSION_STATUS.AUTO_SUBMITTED); prev.status = SESSION_STATUS.AUTO_SUBMITTED;
       }
       if (!ex.izinkanUlang) throw new AppError('Anda sudah menyelesaikan ujian ini. Hubungi pengawas jika perlu mengulang.', 'ALREADY_DONE');
+    }
+    // Perangkat yang sama tidak boleh membuka ujian ini atas nama lain selagi sesi pertamanya masih berjalan.
+    let usedBy = '';
+    if (lock) {
+      const other = safeJson_(await kvGet_(devKey), null);
+      if (other && other.sid && normName_(other.nama) !== normName_(nama)) {
+        const oo = await findObj_(SHEET.PESERTA, 'Session_ID', other.sid);
+        if (oo) {
+          const os = sessionFromObj_(oo); const rec = await deviceRec_(os.sid);
+          if (!isFinal_(os.status) && rec && rec.h === dev_ && now <= os.deadline + GRACE_MS) throw new AppError('Perangkat ini masih mengerjakan ujian atas nama ' + os.nama + '. Selesaikan dahulu atau hubungi pengawas.', 'DEVICE_BUSY');
+          usedBy = os.nama;
+        }
+      }
     }
     const bank = await bankForExam_(ex, kelas.Kelas_ID);
     if (!bank.length) throw new AppError('Soal untuk ujian ini belum tersedia. Hubungi pengawas.', 'NO_QUESTIONS');
@@ -1091,21 +1149,23 @@ export function registerAll(api) {
       Kelas_ID: kelas.Kelas_ID, Mapel_ID: mapel.Mapel_ID, Name_Key: nameKey,
       Assigned_Questions: JSON.stringify(assigned), Answers_JSON: '{}', Last_Saved: new Date(now), Detail_Saved: '', Siswa_ID: siswaId
     };
+    if (lock) { await bindDevice_(sid, dev_); await kvSet_(devKey, JSON.stringify({ sid, nama }), now + DEV_TTL_MS); }
     await appendObjectAtomic_(SHEET.PESERTA, row);
+    if (usedBy) await flag_({ sid, nama }, 'PERANGKAT_BERGANTIAN', 'sebelumnya dipakai atas nama ' + usedBy);
     await logActivity_(nama, 'MULAI_UJIAN', sid + ' · ' + ex.nama + ' · ' + kelas.Nama_Kelas);
     return { sessionId: sid, resumed: false };
-  }, 'student');
+  }
   async function ensureNotExpired_(s) { await freshPause_(s); if (!isFinal_(s.status) && Date.now() > s.deadline + GRACE_MS) await finalizeSession_(s, SESSION_STATUS.AUTO_SUBMITTED); return s; }
   const getExamSession = (sid, opts) => respond_(async () => {
     opts = opts || {};
-    const s = await loadSession_(sid);
+    const s = await loadStudentSession_(sid);
     await syncStatus_(s);
     const accept = !!opts.answers && await accepts_(s);
     const comp = await applyPause_(s, { claimMs: opts.pausedMs, hiddenMs: opts.hiddenMs, pauseStart: opts.pauseStart, auto: true, closedAt: opts.closedAt });
     const changed = accept && !isFinal_(s.status) ? mergeAnswers_(s, opts.answers) : 0;
     await ensureNotExpired_(s);
     if (isFinal_(s.status)) return { final: true, result: await studentResult_(s) };
-    if (changed) { if (!(await writeAnswers_(s, Date.now()))) return { final: true, result: await studentResult_(s) }; await cacheSession_(s); }
+    if (changed) { await flagBulk_(s, changed); if (!(await writeAnswers_(s, Date.now()))) return { final: true, result: await studentResult_(s) }; await cacheSession_(s); }
     await markSeen_(s, Date.now());
     const ex = await examById_(s.ujianId);
     if (!ex) throw new AppError('Ujian tidak ditemukan.', 'NO_EXAM');
@@ -1117,7 +1177,7 @@ export function registerAll(api) {
     };
   }, 'student');
   const resumeExam = (sid, pausedMs, answers, hiddenMs, pauseStart) => respond_(async () => {
-    const s = await loadSession_(sid);
+    const s = await loadStudentSession_(sid);
     await syncStatus_(s);
     const accept = await accepts_(s);
     const comp = await applyPause_(s, { claimMs: pausedMs, hiddenMs, pauseStart });
@@ -1127,13 +1187,14 @@ export function registerAll(api) {
     const ended = async () => ({ ended: true, status: s.status, serverNow: now, result: await studentResult_(s) });
     if (isFinal_(s.status)) return ended();
     await markSeen_(s, now);
+    await flagBulk_(s, changed);
     if ((changed || s.status === SESSION_STATUS.STARTED) && !(await writeAnswers_(s, now))) return ended();
     await cacheSession_(s);
     if (isFinal_(s.status)) return ended();
     return { ended: false, compensated: comp, deadline: s.deadline, serverNow: now, status: s.status, vc: s.vc, saved: Object.keys(s.answers).length, changed, pauseLeft: pauseAllowance_(s) };
   }, 'student');
   const getQuestion = (sid, nomor) => respond_(async () => {
-    const s = await loadSession_(sid);
+    const s = await loadStudentSession_(sid);
     if (isFinal_(s.status)) throw new AppError('Ujian sudah selesai.', 'ENDED');
     const qs = await clientQuestions_(s);
     const q = qs[num_(nomor, 1) - 1];
@@ -1163,7 +1224,7 @@ export function registerAll(api) {
     return true;
   }
   const saveAnswersBatch = (sid, answers, sentAt, cs) => respond_(async () => {
-    const s = await loadSession_(sid);
+    const s = await loadStudentSession_(sid);
     await syncStatus_(s);
     const now = Date.now();
     if (isFinal_(s.status)) return { ended: true, status: s.status, serverNow: now };
@@ -1173,26 +1234,31 @@ export function registerAll(api) {
     await markSeen_(s, seenAt);
     const cc = cleanClientState_(cs, s); if (cc) s.cs = cc;
     const changed = mergeAnswers_(s, answers);
+    await flagBulk_(s, changed);
     const live = changed || s.status === SESSION_STATUS.STARTED ? await writeAnswers_(s, now, seenAt) : await persistSeen_(s, seenAt);
     if (live) await cacheSession_(s);
     if (!live || isFinal_(s.status)) return { ended: true, status: s.status, serverNow: now };
     return { ended: false, saved: Object.keys(s.answers).length, changed, serverNow: now, deadline: s.deadline, status: s.status, vc: s.vc };
   }, 'student');
   const saveAnswer = (sid, soalId, key) => { const a = {}; a[String(soalId)] = key; return saveAnswersBatch(sid, a); };
-  const submitExam = (sid, answers, reason) => respond_(async () => {
-    const s = await loadSession_(sid);
+  const submitExam = (sid, answers, reason, pending) => respond_(async () => {
+    const s = await loadStudentSession_(sid);
     await syncStatus_(s);
     if (!isFinal_(s.status)) {
       const now = Date.now();
       await freshPause_(s);
-      if (now <= (await hardLimit_(s))) mergeAnswers_(s, answers);
+      await logPending_(s, pending);
+      const late = now > s.deadline + GRACE_MS;
+      const changed = now <= (await hardLimit_(s)) ? mergeAnswers_(s, answers) : 0;
+      if (late && changed) await flag_(s, 'KIRIM_TERLAMBAT', changed + ' jawaban berubah, ' + fmtDur_(now - s.deadline) + ' setelah waktu habis');
+      else await flagBulk_(s, changed);
       const timeUp = reason === 'timeout' || now > s.deadline;
       await finalizeSession_(s, timeUp ? SESSION_STATUS.AUTO_SUBMITTED : SESSION_STATUS.SUBMITTED);
     }
     return studentResult_(s);
   }, 'student');
   const getStudentResult = (sid) => respond_(async () => {
-    const s = await loadSession_(sid);
+    const s = await loadStudentSession_(sid);
     await syncStatus_(s);
     await ensureNotExpired_(s);
     if (!isFinal_(s.status)) throw new AppError('Ujian belum selesai.', 'NOT_FINISHED');
@@ -1234,13 +1300,18 @@ export function registerAll(api) {
   async function studentResult_(s) {
     const ex = (await examById_(s.ujianId)) || { nama: '', tampilan: 'NILAI', mode: 'UJIAN' };
     const showScore = ex.tampilan !== 'TIDAK';
-    const showReview = ex.mode === 'LATIHAN' && ex.tampilan === 'LENGKAP';
+    // Latihan & ujian memakai bank soal yang sama: tahan kunci jawaban selama ada ujian mapel ini yang terbuka.
+    const now_ = Date.now();
+    const wantReview = ex.mode === 'LATIHAN' && ex.tampilan === 'LENGKAP';
+    const held = wantReview && (await allExams_()).some(e => e.mode === 'UJIAN' && e.mapelId === s.mapelId && isExamOpen_(e, now_));
+    const showReview = wantReview && !held;
     const kkm = cfgNum_('KKM', 75);
     const out = {
       final: true, sessionId: s.sid, status: s.status, statusLabel: STATUS_LABEL[s.status] || s.status, nama: s.nama, kelas: s.kelas, mapel: s.mapel, ujian: ex.nama, mode: ex.mode,
       message: s.status === 'BLOCKED' ? 'Ujian Anda dihentikan otomatis karena jumlah pelanggaran mencapai batas. Jawaban yang sudah tersimpan tetap dinilai.' : (cfg_('FINISH_MESSAGE') || ''),
       showScore, showReview
     };
+    if (held) out.message = 'Pembahasan ditahan sementara karena ujian mata pelajaran ini sedang berlangsung.';
     if (showScore) Object.assign(out, { total: s.total || s.assigned.length, correct: s.correct, wrong: s.wrong, unanswered: s.unanswered, score: s.score, kkm, lulus: s.score >= kkm });
     if (showReview) {
       const map = {}; (await bankAll_(s.mapelId)).forEach(q => { map[q.id] = q; });
@@ -1281,12 +1352,31 @@ export function registerAll(api) {
     PAGE_CLOSED: { label: 'Halaman ujian ditutup / dimuat ulang lalu dibuka lagi', severity: 'RENDAH', counts: false },
     COPY_ATTEMPT: { label: 'Mencoba menyalin / menempel / klik kanan', severity: 'RENDAH', counts: false },
     DEVTOOLS_KEY: { label: 'Menekan pintasan keyboard terlarang', severity: 'RENDAH', counts: false },
+    LAYAR_TERBAGI: { label: 'Layar terbagi dua / jendela ujian dikecilkan', severity: 'SEDANG', counts: false },
+    LAYAR_KEDUA: { label: 'Layar tambahan (monitor/proyektor) terhubung saat ujian', severity: 'SEDANG', counts: false },
+    PERANGKAT_LAIN: { label: 'Perangkat lain mencoba membuka ujian siswa ini (ditolak)', severity: 'TINGGI', counts: false, serverOnly: true },
+    PINDAH_PERANGKAT: { label: 'Ujian dipindah ke perangkat lain dengan izin pengawas', severity: 'INFO', counts: false, serverOnly: true },
+    PERANGKAT_BERGANTIAN: { label: 'Perangkat ini sudah pernah dipakai untuk ujian yang sama', severity: 'RENDAH', counts: false, serverOnly: true },
+    JAWABAN_BORONGAN: { label: 'Banyak jawaban masuk sekaligus', severity: 'SEDANG', counts: false, serverOnly: true },
+    KIRIM_TERLAMBAT: { label: 'Jawaban dikirim setelah waktu habis (perangkat sempat terputus)', severity: 'SEDANG', counts: false, serverOnly: true },
     KONEKSI_TERPUTUS: { label: 'Koneksi terputus — ujian dijeda', severity: 'INFO', counts: false, serverOnly: true }
   };
+  /** Pelanggaran yang belum sempat terkirim (saat offline) dibawa bersama pengumpulan agar tidak hilang. */
+  async function logPending_(s, list) {
+    if (!Array.isArray(list) || !list.length) return;
+    const ex = await examById_(s.ujianId); if (!ex || ex.mode !== 'UJIAN') return;
+    let n = 0;
+    for (const p of list.slice(0, 10)) {
+      const vt = Array.isArray(p) && Object.prototype.hasOwnProperty.call(VIOLATION_TYPES, p[0]) ? VIOLATION_TYPES[p[0]] : null;
+      if (!vt || vt.serverOnly) continue;
+      await flag_(s, p[0], str_(p[1], 160) + ' (terkirim saat dikumpulkan)'); if (vt.counts) n++;
+    }
+    if (n) { s.vc = (s.vc || 0) + n; await setCell_(SHEET.PESERTA, s.row, 'Violation_Count', s.vc); }
+  }
   const logViolation = (sid, type, detail, sentAt) => respond_(async () => {
     const vt = VIOLATION_TYPES[type];
     if (!vt || vt.serverOnly) throw new AppError('Jenis pelanggaran tidak dikenal.', 'VALIDATION');
-    const s = await loadSession_(sid);
+    const s = await loadStudentSession_(sid);
     await syncStatus_(s);
     await markSeen_(s, sentAt_(sentAt, Date.now()));
     const ex = await examById_(s.ujianId);
@@ -1460,7 +1550,7 @@ export function registerAll(api) {
   const saveSettings = (token, values) => adminApi_(token, async () => {
     values = values || {};
     const numeric = { DEFAULT_DURATION: [1, 600], DEFAULT_QUESTION_COUNT: [1, 500], KKM: [0, 100], MAX_VIOLATIONS: [1, 50], ADMIN_SESSION_MINUTES: [10, 360], OFFLINE_MAX_PAUSE_MINUTES: [1, 1440] };
-    const bools = ['DEFAULT_ACAK_SOAL', 'DEFAULT_ACAK_PILIHAN', 'AUTO_STOP_ON_MAX', 'AUTO_SUBMIT', 'COLLECT_DEVICE_INFO', 'OFFLINE_PAUSE'];
+    const bools = ['DEFAULT_ACAK_SOAL', 'DEFAULT_ACAK_PILIHAN', 'AUTO_STOP_ON_MAX', 'AUTO_SUBMIT', 'COLLECT_DEVICE_INFO', 'OFFLINE_PAUSE', 'KUNCI_PERANGKAT'];
     const clean = {};
     Object.keys(values).forEach(k => {
       if (EDITABLE_CONFIG.indexOf(k) < 0) return;
@@ -1582,6 +1672,27 @@ export function registerAll(api) {
     const s = await loadSession_(sid); await syncStatus_(s);
     if (isFinal_(s.status)) throw new AppError('Sesi sudah selesai.', 'VALIDATION');
     await finalizeSession_(s, SESSION_STATUS.SUBMITTED); await logActivity_('ADMIN', 'PAKSA_SELESAI', s.sid + ' · ' + s.nama); return { status: s.status, score: s.score };
+  });
+  /** Izin pindah perangkat: satu sesi (15 menit) atau semua sesi berjalan sesuai filter (60 menit, mis. setelah listrik padam). */
+  const adminAllowDevice = (token, sid) => adminApi_(token, async () => {
+    const s = await loadSession_(sid); await syncStatus_(s);
+    if (isFinal_(s.status)) throw new AppError('Sesi sudah selesai.', 'VALIDATION');
+    const rec = await deviceRec_(s.sid);
+    if (!rec || !rec.h) throw new AppError('Sesi ini tidak terkunci ke perangkat, jadi tidak perlu izin.', 'VALIDATION');
+    await kvSet_('DEV_' + s.sid, JSON.stringify({ h: rec.h, open: Date.now() + 15 * 60000 }), Date.now() + DEV_TTL_MS);
+    await logActivity_('ADMIN', 'IZIN_PINDAH_PERANGKAT', s.sid + ' · ' + s.nama); return { minutes: 15 };
+  });
+  const adminAllowDeviceAll = (token, f) => adminApi_(token, async () => {
+    f = f || {};
+    if (!f.ujianId && !f.kelasId) throw new AppError('Pilih ujian atau kelas dahulu.', 'VALIDATION');
+    const rows = (await readColumns_(SHEET.PESERTA, ['Session_ID', 'Ujian_ID', 'Kelas_ID'], 'status=not.in.(' + FINAL_STATUSES.join(',') + ')'))
+      .filter(r => (!f.ujianId || String(r.Ujian_ID) === String(f.ujianId)) && (!f.kelasId || String(r.Kelas_ID) === String(f.kelasId)));
+    let n = 0;
+    for (const r of rows) {
+      const rec = await deviceRec_(String(r.Session_ID)); if (!rec || !rec.h) continue;
+      await kvSet_('DEV_' + r.Session_ID, JSON.stringify({ h: rec.h, open: Date.now() + 60 * 60000 }), Date.now() + DEV_TTL_MS); n++;
+    }
+    await logActivity_('ADMIN', 'IZIN_PINDAH_PERANGKAT', n + ' sesi sekaligus'); return { opened: n, minutes: 60 };
   });
   const adminAllowRetake = (token, sid) => adminApi_(token, async () => {
     const s = await loadSession_(sid); await syncStatus_(s);
@@ -1848,7 +1959,7 @@ export function registerAll(api) {
     // admin data
     getAdminRefs, getDashboard, getExams, createExam, updateExam, setExamStatus, deleteExam, saveSubject, deleteSubject, saveClass, deleteClass, getSettings, saveSettings, clearAppCache,
     // hasil
-    getResults, getStatistics, getClassRecap, getParticipants, getSessionDetail, adminForceSubmit, adminAllowRetake, getViolations,
+    getResults, getStatistics, getClassRecap, getParticipants, getSessionDetail, adminForceSubmit, adminAllowRetake, adminAllowDevice, adminAllowDeviceAll, getViolations,
     // data siswa
     getStudents, saveStudent, deleteStudent, deleteStudentsByClass, getStudentImportTemplate, validateStudentImport, importStudents,
     // import/export bank soal
@@ -1864,7 +1975,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return _json({ ok: false, code: 'METHOD', msg: 'Gunakan metode POST.' }, 405);
   let body = {};
   try { body = await req.json(); } catch (_e) { body = {}; }
-  const env = { SUPABASE_URL: Deno.env.get('SUPABASE_URL'), SUPABASE_SERVICE_ROLE_KEY: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'), APP_PUBLIC_URL: Deno.env.get('APP_PUBLIC_URL') || '' };
+  const env = { SUPABASE_URL: Deno.env.get('SUPABASE_URL'), SUPABASE_SERVICE_ROLE_KEY: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'), APP_PUBLIC_URL: Deno.env.get('APP_PUBLIC_URL') || '', DEVICE_KEY: String((body && body.dk) || '') };
   const api = makeApi({ env, fetch: globalThis.fetch });
   registerAll(api);
   try { return _json(await api.dispatch(String(body.fn || ''), Array.isArray(body.args) ? body.args : [])); }

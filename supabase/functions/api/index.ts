@@ -23,7 +23,7 @@ const json = (obj: unknown, status = 200) =>
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ ok: false, code: 'METHOD', msg: 'Gunakan metode POST.' }, 405);
 
-  let body: { fn?: string; args?: unknown[] } = {};
+  let body: { fn?: string; args?: unknown[]; dk?: string } = {};
   try { body = await req.json(); } catch (_e) { body = {}; }
 
   // deno-lint-ignore no-explicit-any
@@ -31,7 +31,8 @@ const json = (obj: unknown, status = 200) =>
   const env = {
     SUPABASE_URL: D.env.get('SUPABASE_URL'),
     SUPABASE_SERVICE_ROLE_KEY: D.env.get('SUPABASE_SERVICE_ROLE_KEY'),
-    APP_PUBLIC_URL: D.env.get('APP_PUBLIC_URL') || ''
+    APP_PUBLIC_URL: D.env.get('APP_PUBLIC_URL') || '',
+    DEVICE_KEY: String((body && body.dk) || '') // kunci perangkat siswa (lihat checkDevice_ di features.mjs)
   };
 
   const api = makeApi({ env, fetch: globalThis.fetch });

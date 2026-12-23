@@ -49,13 +49,13 @@ const DEFAULT_CONFIG = [
   ['AUTO_STOP_ON_MAX', 'FALSE', ''], ['AUTO_SUBMIT', 'TRUE', ''], ['DEFAULT_TAMPILAN_HASIL', 'NILAI', ''],
   ['DEFAULT_MODE', 'UJIAN', ''], ['FINISH_MESSAGE', 'Terima kasih. Jawaban Anda telah tersimpan. Silakan tunggu arahan pengawas.', ''],
   ['OFFLINE_PAUSE', 'TRUE', ''], ['OFFLINE_MAX_PAUSE_MINUTES', '300', ''], ['TEMA_LATAR', 'SUTRA', ''],
-  ['EFEK_KACA', 'OPTIK', ''], ['COLLECT_DEVICE_INFO', 'FALSE', ''], ['ADMIN_SESSION_MINUTES', '120', ''],
+  ['EFEK_KACA', 'OPTIK', ''], ['KUNCI_PERANGKAT', 'TRUE', ''], ['COLLECT_DEVICE_INFO', 'FALSE', ''], ['ADMIN_SESSION_MINUTES', '120', ''],
   ['ADMIN_PASSWORD', '(hash)', ''], ['APP_VERSION', APP_VERSION, '']
 ];
 const EDITABLE_CONFIG = ['APP_NAME', 'SCHOOL_NAME', 'LOGO_URL', 'DEFAULT_DURATION', 'DEFAULT_QUESTION_COUNT', 'KKM',
   'DEFAULT_ACAK_SOAL', 'DEFAULT_ACAK_PILIHAN', 'MAX_VIOLATIONS', 'AUTO_STOP_ON_MAX', 'AUTO_SUBMIT',
   'DEFAULT_TAMPILAN_HASIL', 'DEFAULT_MODE', 'FINISH_MESSAGE', 'COLLECT_DEVICE_INFO', 'ADMIN_SESSION_MINUTES',
-  'OFFLINE_PAUSE', 'OFFLINE_MAX_PAUSE_MINUTES', 'TEMA_LATAR', 'EFEK_KACA'];
+  'OFFLINE_PAUSE', 'OFFLINE_MAX_PAUSE_MINUTES', 'TEMA_LATAR', 'EFEK_KACA', 'KUNCI_PERANGKAT'];
 
 const SESSION_STATUS = { STARTED: 'STARTED', IN_PROGRESS: 'IN_PROGRESS', SUBMITTED: 'SUBMITTED', AUTO_SUBMITTED: 'AUTO_SUBMITTED', BLOCKED: 'BLOCKED' };
 const FINAL_STATUSES = ['SUBMITTED', 'AUTO_SUBMITTED', 'BLOCKED'];
@@ -381,8 +381,8 @@ export function makeApi({ env, fetch }) {
   async function cachePutJSON_(key, obj, ttlSec) { await cache_.put(key, JSON.stringify(obj), ttlSec); }
   async function cacheDel_(key) { await cache_.remove(key); }
   async function seedSalt_() { let s = await props_.get('SEED_SALT'); if (!s) { s = uuid_(); await props_.set({ SEED_SALT: s }); } return s; }
-  async function withLock_(fn, waitMs) {
-    const token = uuid_(); const key = 'LOCK_SCRIPT'; const lease = 30000; const deadline = Date.now() + (waitMs || 20000);
+  async function withLock_(fn, waitMs, lockKey) {
+    const token = uuid_(); const key = lockKey || 'LOCK_SCRIPT'; const lease = 30000; const deadline = Date.now() + (waitMs || 20000);
     for (;;) {
       await sb_('delete', KV + '?k=eq.' + key + '&exp=lt.' + encodeURIComponent(new Date().toISOString()), { headers: { Prefer: 'return=minimal' } }).catch(() => {});
       const r = (await sb_('post', KV + '?on_conflict=k', { body: [{ k: key, v: token, exp: new Date(Date.now() + lease).toISOString() }], headers: { Prefer: 'resolution=ignore-duplicates,return=representation' } })) || [];
@@ -511,7 +511,7 @@ export function makeApi({ env, fetch }) {
     sb_, readObjects_, readColumns_, readLast_, findObj_, readRowObj_, readCells_, findRows_, findRow_,
     appendObjects_, appendObjectAtomic_, updateRow_, setCell_, updateRowUnlessIn_, deleteWhere_, inFilter_,
     deleteWhereIn_, updateWhereIn_, deleteRow_, nextSeqId_, bumpMemo_, cachedObjects_,
-    props_, cache_, withLock_, normalizeImageUrl_, driveFileId_, logActivity_,
+    props_, cache_, kvGet_, kvSet_, withLock_, normalizeImageUrl_, driveFileId_, logActivity_,
     getConfigMap_, configMap_, ensureConfig_, cfg_, cfgNum_, cfgBool_, normTema_, getPublicConfig_,
     hashPassword_, requireAdmin_, adminApi_, respond_,
     clearMemo_, cacheGetJSON_, cachePutJSON_, cacheDel_, seedSalt_,

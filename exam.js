@@ -15,6 +15,9 @@
   function kFlag(s) { return 'uo_flag_' + s; }
   function kIdx(s) { return 'uo_idx_' + s; }
   function kPause(s) { return 'uo_pause_' + s; }
+  function kViol(s) { return 'uo_viol_' + s; }     // pelanggaran yang belum terkirim
+  function kAway(s) { return 'uo_away_' + s; }     // sedang meninggalkan halaman sejak kapan
+  U.dk = U.deviceKey();
 
   var S = {
     boot: BOOT, sess: null, idx: 0, answers: {}, dirty: {}, flags: {}, offset: 0,
@@ -260,6 +263,7 @@
     var rules = ex.mode === 'UJIAN'
       ? '<ul class="rules">' +
         '<li>Jangan keluar dari halaman ini atau membuka aplikasi lain — akan <b>tercatat sebagai pelanggaran</b>.</li>' +
+        '<li>Ujian hanya bisa dikerjakan di <b>satu perangkat</b>, yaitu perangkat ini.</li>' +
         '<li>Jawaban <b>tersimpan otomatis</b> setiap kali Anda memilih.</li>' +
         '<li>Ujian <b>ditutup otomatis</b> saat waktu habis.</li>' +
         '<li>Gunakan ponsel dalam posisi <b>tegak (portrait)</b>.</li></ul>'
@@ -330,17 +334,21 @@
     var hide = U.loading('Memuat soal...');
     var mk = store.get(kPause(sid));
     var opts = mk && mk.at ? { pausedMs: Math.max(0, Date.now() - mk.at), hiddenMs: mk.hidden || 0, pauseStart: mk.atSrv || 0 } : {};
+    var away = store.get(kAway(sid));
+    if (away && away.t && (away.online || opts.pausedMs)) opts.closedAt = away.t;
     return U.apiT(45000, 'getExamSession', sid, opts).then(function (d) {
       hide();
       store.del(kPause(sid));
       if (d.final) { clearLocal(sid); showResult(d.result); return; }
       startExamView(d);
+      noteReturn(sid, away, !!opts.pausedMs);
       if (d.compensated) toast('Ujian dilanjutkan. Waktu jeda ' + fmtDur(d.compensated) + ' telah dikembalikan.', 'ok', 6000);
     }, function (e) { hide(); throw e; });
   }
 
   function clearLocal(sid) {
     store.del(K_SID); store.del(kAns(sid)); store.del(kFlag(sid)); store.del(kIdx(sid)); store.del(kPause(sid));
+    store.del(kViol(sid)); store.del(kAway(sid));
   }
 
   function persist() {
@@ -496,6 +504,7 @@
     }, function (e) {
       S.inflight = false;
       if (e.code === 'NO_SESSION' || e.code === 'BAD_SESSION') { sessionLost(); return; }
+      if (e.code === 'DEVICE') { deviceDenied(e); return; }
       S.retry++;
       setSave('offline');
       if (S.paused) return;
@@ -516,6 +525,7 @@
     }, function (e) {
       S.inflight = false;
       if (e.code === 'NO_SESSION' || e.code === 'BAD_SESSION') sessionLost();
+      else if (e.code === 'DEVICE') deviceDenied(e);
     });
   }
 
@@ -534,6 +544,19 @@
       body: '<p>Sesi ujian Anda tidak ditemukan di server. Silakan hubungi pengawas.</p>',
       actions: [{ label: 'Kembali ke awal', cls: 'btn-primary', value: true }]
     }).then(goHome);
+  }
+
+  /** Sesi ini sudah dipakai di perangkat lain. Jawaban di perangkat ini dibiarkan agar bisa dilanjutkan bila pengawas mengizinkan. */
+  function deviceDenied(e) {
+    if (!S.sess) return;
+    var sid = S.sess.sessionId;
+    S.ended = true;
+    cleanup();
+    exitFs();
+    S.sess = null;
+    $$('.modal-wrap, .zoom-wrap').forEach(function (m) { m.remove(); });
+    show('view-landing');
+    showResumeBox(sid, e);
   }
 
   /* ---------- Timer (acuan waktu server) ---------- */
@@ -621,7 +644,8 @@
     var attempt = 0;
     (function send() {
       attempt++;
-      U.apiT(45000, 'submitExam', sid, S.answers, reason).then(function (r) {
+      U.apiT(45000, 'submitExam', sid, S.answers, reason, AC.pending.slice(0, 10)).then(function (r) {
+        AC.pending = [];
         hide();
         S.ended = true;
         cleanup();
@@ -637,6 +661,7 @@
         S.submitting = false;
         AC.pause = false;
         if (e.code === 'NO_SESSION' || e.code === 'BAD_SESSION') { sessionLost(); return; }
+        if (e.code === 'DEVICE') { deviceDenied(e); return; }
         toast(errMsg(e), 'error');
       });
     })();
@@ -744,6 +769,9 @@
       if (b) zoomImage(b.getAttribute('data-zoom'));
     });
     $('#btn-fs').addEventListener('click', requestFs);
+    $('#lk-btn').addEventListener('click', onGuardClick);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
     document.addEventListener('keydown', function (e) {
       if (!S.sess || S.ended || document.querySelector('.modal-wrap')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -804,7 +832,10 @@
     try { if (fsEl()) (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) { /* noop */ }
   }
 
-  var AC = { on: false, fsEntered: false, hiddenAt: 0, blurT: null, blurAt: 0, pause: false, warnOpen: false, pending: [], sess: null };
+  var AC = { on: false, fsEntered: false, fsBroken: false, away: false, split: false, splitT: null, hiddenAt: 0, blurT: null, blurAt: 0, pause: false, warnOpen: false, pending: [], sess: null };
+
+  function savePending() { if (S.sess) store.set(kViol(S.sess.sessionId), AC.pending.slice(0, 30)); }
+  function pushPending(type, detail) { AC.pending.push([type, detail || '']); savePending(); }
 
   var VMSG = {
     TAB_HIDDEN: 'Anda meninggalkan halaman ujian.',
@@ -814,8 +845,10 @@
   };
 
   function onVisibility() {
+    if (!document.hidden && S.sess) store.del(kAway(S.sess.sessionId));
     if (S.paused) { AC.hiddenAt = 0; return; }   // selama jeda: dicatat terpisah (lihat onPauseVisibility)
-    if (document.hidden) { AC.hiddenAt = Date.now(); return; }
+    if (document.hidden) { AC.hiddenAt = Date.now(); if (S.sess) store.set(kAway(S.sess.sessionId), { t: AC.hiddenAt, online: navigator.onLine !== false }); return; }
+    keepAwake();
     if (AC.hiddenAt) {
       var secs = Math.round((Date.now() - AC.hiddenAt) / 1000);
       AC.hiddenAt = 0;
@@ -825,6 +858,7 @@
   }
   function onBlur() {
     if (document.hidden || S.paused) return;
+    AC.away = true; updateGuard();              // soal langsung ditutup saat jendela lain / alat tangkap layar aktif
     clearTimeout(AC.blurT);
     AC.blurT = setTimeout(function () {
       if (!document.hidden && !document.hasFocus()) AC.blurAt = Date.now() - 2500;
@@ -832,6 +866,7 @@
   }
   function onFocus() {
     clearTimeout(AC.blurT);
+    AC.away = false; updateGuard();
     if (S.paused) { AC.blurAt = 0; return; }
     if (AC.blurAt) {
       var secs = Math.round((Date.now() - AC.blurAt) / 1000);
@@ -857,6 +892,7 @@
   function onKey(e) {
     if (!AC.on) return;
     var k = (e.key || '').toLowerCase();
+    if (e.metaKey && e.shiftKey && ['s', '3', '4', '5', '#', '$', '%'].indexOf(k) >= 0) { e.preventDefault(); report('SCREENSHOT_KEY', 'Win/Cmd+Shift+' + k.toUpperCase()); return; }
     if ((e.ctrlKey || e.metaKey) && ['c', 'x', 'v', 'a', 'p', 's', 'u'].indexOf(k) >= 0) {
       e.preventDefault();
       report(['c', 'x', 'v'].indexOf(k) >= 0 ? 'COPY_ATTEMPT' : 'DEVTOOLS_KEY', 'Ctrl+' + k.toUpperCase());
@@ -874,23 +910,31 @@
     [document, 'visibilitychange', onVisibility], [window, 'blur', onBlur], [window, 'focus', onFocus],
     [document, 'fullscreenchange', onFsChange], [document, 'webkitfullscreenchange', onFsChange],
     [document, 'contextmenu', block], [document, 'copy', block], [document, 'cut', block], [document, 'paste', block],
+    [window, 'resize', onResize], [window, 'popstate', onBack],
     [document, 'selectstart', block], [document, 'dragstart', block], [document, 'keydown', onKey], [document, 'keyup', onKeyUp]
   ];
 
   AC.enable = function (sess) {
     AC.sess = sess;
     AC.pause = false;
+    AC.pending = store.get(kViol(sess.sessionId)) || [];
     if (AC.on) { updateFsBanner(); return; }
     AC.on = true;
     AC.fsEntered = !!fsEl();
+    AC.fsBroken = false; AC.away = false; AC.split = false; AC.hiddenAt = 0; AC.blurAt = 0;
+    try { history.pushState({ uo: 1 }, ''); } catch (e) { /* noop */ }
+    keepAwake();
+    clearTimeout(AC.splitT); AC.splitT = setTimeout(function () { checkSplit(); checkScreens(); }, 2500);
     document.body.classList.add('exam-lock');
     EVENTS.forEach(function (ev) { ev[0].addEventListener(ev[1], ev[2]); });
     updateFsBanner();
   };
   AC.disable = function () {
-    if (!AC.on) { $('#fs-banner').hidden = true; return; }
+    if (!AC.on) { $('#fs-banner').hidden = true; updateGuard(); return; }
     AC.on = false;
-    clearTimeout(AC.blurT);
+    clearTimeout(AC.blurT); clearTimeout(AC.splitT);
+    releaseAwake();
+    updateGuard();
     document.body.classList.remove('exam-lock');
     EVENTS.forEach(function (ev) { ev[0].removeEventListener(ev[1], ev[2]); });
     $('#fs-banner').hidden = true;
@@ -898,6 +942,75 @@
 
   function updateFsBanner() {
     $('#fs-banner').hidden = !(AC.on && fsSupported() && !fsEl());
+    updateGuard();
+  }
+
+  /* ---------- Penutup soal ----------
+     Soal hanya terlihat saat halaman ujian aktif dan (bila browser mendukung) layar penuh.
+     Bila browser menolak layar penuh, siswa tetap bisa mengerjakan: cukup banner pengingat. */
+  function updateGuard() {
+    var ov = $('#lock-ov'), live = AC.on && !S.paused && !S.ended;
+    var mode = !live ? '' : AC.away ? 'away' : (fsSupported() && !fsEl() && !AC.fsBroken) ? 'fs' : '';
+    document.body.classList.toggle('guarded', !!mode);
+    if (mode) {
+      $('#lk-title').textContent = mode === 'away' ? 'Soal disembunyikan' : 'Aktifkan layar penuh';
+      $('#lk-text').textContent = mode === 'away' ? 'Jendela atau aplikasi lain sedang aktif. Soal muncul lagi saat Anda kembali ke halaman ini.'
+        : 'Ujian dikerjakan dalam layar penuh. Waktu tetap berjalan.';
+      $('#lk-btn').textContent = mode === 'away' ? 'Kembali ke soal' : 'Buka layar penuh';
+    }
+    ov.hidden = !mode;
+  }
+  function onGuardClick() {
+    if (AC.away) { onFocus(); if (!fsSupported() || fsEl() || AC.fsBroken) return; }
+    requestFs();
+    setTimeout(function () { if (AC.on && !fsEl()) { AC.fsBroken = true; updateFsBanner(); } }, 1500);
+  }
+
+  /** Layar HP dijaga tetap menyala agar layar yang mati sendiri tidak terhitung meninggalkan halaman. */
+  var wake = null;
+  function keepAwake() {
+    if (!navigator.wakeLock || document.hidden || !S.sess || S.ended || (wake && !wake.released)) return;
+    try { navigator.wakeLock.request('screen').then(function (w) { if (S.sess && !S.ended) wake = w; else w.release(); }, function () { /* tidak diizinkan */ }); } catch (e) { /* noop */ }
+  }
+  function releaseAwake() { if (wake) { try { wake.release(); } catch (e) { /* noop */ } wake = null; } }
+
+  /** HP: tinggi halaman jauh lebih pendek dari layar = layar terbagi dua / jendela mengambang. */
+  function checkSplit() {
+    if (!AC.on || document.hidden || !(window.matchMedia && matchMedia('(pointer:coarse)').matches)) return;
+    var w = window.innerWidth, h = window.innerHeight, a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
+    if (!w || !h || !a) return;
+    var small = Math.max(w, h) / Math.min(w, h) < 0.6 * b / a;
+    if (small && !AC.split) report('LAYAR_TERBAGI', '');
+    AC.split = small;
+  }
+  function onResize() { clearTimeout(AC.splitT); AC.splitT = setTimeout(checkSplit, 1500); }
+  function checkScreens() { if (AC.on && window.screen && screen.isExtended === true) report('LAYAR_KEDUA', ''); }
+
+  function onBack() {
+    if (!AC.on) return;
+    try { history.pushState({ uo: 1 }, ''); } catch (e) { /* noop */ }
+    toast('Tombol kembali tidak berfungsi selama ujian.', 'warn');
+  }
+
+  /** Halaman ditutup / dimuat ulang: waktunya disimpan agar tetap tercatat saat dibuka lagi. */
+  function onPageHide() {
+    if (!AC.on || !S.sess || S.ended || S.submitting) return;
+    var k = kAway(S.sess.sessionId), m = store.get(k);
+    store.set(k, { t: (m && m.t) || Date.now(), online: !S.paused && !NET.downSince && navigator.onLine !== false });
+  }
+  /** Safari (iPhone) memulihkan halaman dari memori tanpa memuat ulang: catat seperti dibuka kembali. */
+  function onPageShow(e) {
+    if (!e.persisted || !AC.on || !S.sess || S.ended || AC.hiddenAt) return;
+    noteReturn(S.sess.sessionId, store.get(kAway(S.sess.sessionId)), S.paused);
+    tick(); heartbeat();
+  }
+  function noteReturn(sid, away, wasPaused) {
+    store.del(kAway(sid));
+    if (!away || !away.t || !AC.on || !S.sess) return;
+    var secs = Math.max(0, Math.round((Date.now() - away.t) / 1000));
+    if (wasPaused || !away.online || secs < 15) pushPending('PAGE_CLOSED', 'dibuka lagi setelah ' + fmtDur(secs * 1000));
+    else pushPending('TAB_HIDDEN', 'Halaman ditutup, dibuka lagi setelah ' + fmtDur(secs * 1000));
+    setTimeout(sendPendingViolations, 1500);
   }
 
   function report(type, detail) {
@@ -905,7 +1018,7 @@
     var sid = S.sess.sessionId;
     api('logViolation', sid, type, detail || '', srvNow()).then(function (r) { handleViolation(type, r); }, function () {
       if (VMSG[type]) {
-        AC.pending.push([type, detail]);
+        pushPending(type, detail);
         warn(type, { count: (S.sess.vc || 0) + AC.pending.length, max: S.sess.maxViolations, autoStop: S.sess.autoStop });
       }
     });
@@ -913,16 +1026,20 @@
 
   function sendPendingViolations() {
     if (!AC.pending.length || !S.sess || S.ended || S.paused) return;
-    var list = AC.pending.splice(0);
-    list.forEach(function (p, i) {
-      setTimeout(function () {
-        if (!S.sess || S.ended || S.paused) { if (S.sess && !S.ended) AC.pending.push(p); return; }
-        api('logViolation', S.sess.sessionId, p[0], (p[1] || '') + ' (tertunda/offline)', srvNow()).then(function (r) {
-          if (r.blocked) handleViolation(p[0], r);
-          else if (S.sess) S.sess.vc = r.count;
-        }, function () { AC.pending.push(p); });
-      }, i * 4500); // jeda agar tidak dianggap duplikat oleh server
-    });
+    if (AC.sending) return;
+    AC.sending = true;
+    // Satu per satu; catatan baru dihapus dari HP setelah server menerimanya.
+    var p = AC.pending[0];
+    api('logViolation', S.sess.sessionId, p[0], (p[1] || '') + ' (tertunda)', srvNow()).then(function (r) {
+      AC.sending = false;
+      if (!r.throttled) {
+        var i = AC.pending.indexOf(p); if (i >= 0) AC.pending.splice(i, 1);
+        savePending();
+        if (r.blocked) { handleViolation(p[0], r); return; }
+        if (S.sess) S.sess.vc = r.count;
+      }
+      if (AC.pending.length) setTimeout(sendPendingViolations, 4500); // jeda agar tidak dianggap duplikat oleh server
+    }, function () { AC.sending = false; });
   }
 
   function handleViolation(type, r) {
@@ -960,7 +1077,7 @@
     }
     AC.warnOpen = true;
     U.modal({ title: title, tone: tone, body: body, actions: [{ label: 'Saya mengerti, lanjutkan', cls: tone === 'danger' ? 'btn-danger' : 'btn-primary', value: true }] })
-      .then(function () { AC.warnOpen = false; });
+      .then(function () { AC.warnOpen = false; if (AC.on && !AC.fsBroken) requestFs(); });
   }
 
   /* =====================================================
@@ -969,7 +1086,8 @@
        → ujian DIJEDA: soal disembunyikan, timer berhenti, jawaban tetap aman di HP.
      - Saat internet kembali → resumeExam(sid, lamaJeda) → server menggeser batas waktu
        sebesar lama jeda → siswa lanjut dengan soal & sisa waktu yang sama.
-     - Waktu ketika halaman ditinggalkan (membuka aplikasi lain) selama jeda tidak dikembalikan.
+     - Waktu ketika halaman ditinggalkan (membuka aplikasi lain) selama jeda tidak dikembalikan,
+       dengan toleransi 2 menit untuk menyalakan Wi-Fi / data (dihitung server).
      ===================================================== */
   var NET = { downSince: 0, checkT: null, probeT: null, probing: false, resuming: false, pauseAt: 0, pauseAtSrv: 0, hiddenAt: 0, hiddenMs: 0, blurAt: 0 };
   var PAUSE_CONFIRM_MS = 4000;   // gangguan < 4 detik tidak menjeda ujian
@@ -1006,8 +1124,8 @@
   function enterPause(since) {
     if (!canPause()) return;
     // Pelanggaran yang sudah terjadi SEBELUM jeda tetap dicatat (dikirim setelah tersambung)
-    if (AC.on && AC.hiddenAt) AC.pending.push(['TAB_HIDDEN', 'Meninggalkan halaman ' + Math.round((Date.now() - AC.hiddenAt) / 1000) + ' detik sebelum koneksi terputus']);
-    else if (AC.on && AC.blurAt) AC.pending.push(['FOCUS_LOST', 'Fokus hilang sebelum koneksi terputus']);
+    if (AC.on && AC.hiddenAt) pushPending('TAB_HIDDEN', 'Meninggalkan halaman ' + Math.round((Date.now() - AC.hiddenAt) / 1000) + ' detik sebelum koneksi terputus');
+    else if (AC.on && AC.blurAt) pushPending('FOCUS_LOST', 'Fokus hilang sebelum koneksi terputus');
     S.paused = true;
     U.hold(true);                         // tahan & batalkan request lain sampai ujian dilanjutkan
     NET.pauseAt = since;
@@ -1018,7 +1136,8 @@
     store.set(kPause(S.sess.sessionId), { at: since, atSrv: NET.pauseAtSrv, remain: S.pauseRemain, hidden: 0 });
     clearTimeout(S.saveTimer);
     S.inflight = false;
-    AC.hiddenAt = 0; AC.blurAt = 0; clearTimeout(AC.blurT);
+    AC.hiddenAt = 0; AC.blurAt = 0; AC.away = false; clearTimeout(AC.blurT);
+    updateGuard(); keepAwake();
     U.$$('.zoom-wrap').forEach(function (z) { z.remove(); });
     document.body.classList.add('net-paused');
     $('#pz-hidden-tip').hidden = !(S.sess && S.sess.antiCheat);
@@ -1038,6 +1157,7 @@
     $('#pause-ov').hidden = true;
     $('#ex-timer').classList.remove('paused');
     AC.hiddenAt = 0; AC.blurAt = 0;
+    updateGuard();
   }
 
   function hiddenTotal() {
@@ -1120,6 +1240,7 @@
     }, function (e) {
       NET.resuming = false;
       if (e.code === 'NO_SESSION' || e.code === 'BAD_SESSION') { exitPause(); sessionLost(); return; }
+      if (e.code === 'DEVICE') { exitPause(); deviceDenied(e); return; }
       setPauseStatus('retry');
       scheduleProbe(PROBE_EVERY_MS);
     });
@@ -1165,23 +1286,30 @@
   function resumeStored(sid) {
     loadSession(sid).catch(function (e) {
       if (e.code === 'BAD_SESSION' || e.code === 'NO_SESSION') { clearLocal(sid); return; }
-      var paused = !!store.get(kPause(sid));
-      var rb = $('#resume-box');
-      rb.className = 'card resume-card';
-      rb.innerHTML = '<div style="flex:1"><b>' + (paused ? 'Ujian Anda sedang dijeda' : 'Ujian Anda belum selesai') + '</b><div class="small muted">' +
-        (paused ? 'Koneksi internet terputus. Waktu tidak berkurang. Ujian dilanjutkan otomatis saat internet kembali.' : 'Koneksi terputus saat memuat. Ketuk untuk melanjutkan.') +
-        '</div></div><button type="button" class="btn btn-primary btn-sm" id="btn-resume">Lanjutkan</button>';
-      rb.hidden = false;
-      function retry() {
-        window.removeEventListener('online', retry);
-        loadSession(sid).then(function () { rb.hidden = true; }, function (er) {
-          if (er.code === 'NETWORK') window.addEventListener('online', retry);
-          toast(errMsg(er), 'error');
-        });
-      }
-      $('#btn-resume').addEventListener('click', retry);
-      window.addEventListener('online', retry);
+      showResumeBox(sid, e);
     });
+  }
+  function showResumeBox(sid, e) {
+    var denied = e && e.code === 'DEVICE';
+    var paused = !!store.get(kPause(sid));
+    var rb = $('#resume-box');
+    rb.className = 'card resume-card' + (denied ? ' is-denied' : '');
+    rb.innerHTML = '<div style="flex:1"><b>' + (denied ? 'Ujian dibuka di perangkat lain' : paused ? 'Ujian Anda sedang dijeda' : 'Ujian Anda belum selesai') + '</b><div class="small muted">' +
+      (denied ? esc(errMsg(e)) : paused ? 'Koneksi internet terputus. Waktu tidak berkurang. Ujian dilanjutkan otomatis saat internet kembali.' : 'Koneksi terputus saat memuat. Ketuk untuk melanjutkan.') +
+      '</div></div>' + (denied ? '<button type="button" class="btn btn-outline btn-sm" id="btn-resume-x">Tutup</button>' : '') +
+      '<button type="button" class="btn btn-primary btn-sm" id="btn-resume">' + (denied ? 'Coba lagi' : 'Lanjutkan') + '</button>';
+    rb.hidden = false;
+    if (denied) rb.scrollIntoView({ block: 'center' });
+    function retry() {
+      window.removeEventListener('online', retry);
+      loadSession(sid).then(function () { rb.hidden = true; }, function (er) {
+        if (er.code === 'NETWORK') window.addEventListener('online', retry);
+        toast(errMsg(er), 'error');
+      });
+    }
+    $('#btn-resume').addEventListener('click', retry);
+    if (denied) $('#btn-resume-x').addEventListener('click', function () { clearLocal(sid); rb.hidden = true; });
+    else window.addEventListener('online', retry);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

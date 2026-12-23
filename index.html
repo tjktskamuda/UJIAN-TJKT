@@ -205,9 +205,18 @@
         <li>Nyalakan <b>data seluler / Wi-Fi</b> lewat panel pintasan (tarik layar dari atas).</li>
         <li><b>Jangan menutup</b> halaman ini. Soal & jawaban Anda aman tersimpan di HP.</li>
         <li>Ujian berlanjut <b>otomatis</b> dengan soal dan sisa waktu yang sama saat internet kembali.</li>
-        <li id="pz-hidden-tip">Waktu saat Anda membuka aplikasi lain selama jeda <b>tidak dikembalikan</b> dan dilaporkan ke pengawas.</li>
+        <li id="pz-hidden-tip">Membuka aplikasi lain lebih dari 2 menit selama jeda: waktunya <b>tidak dikembalikan</b> dan dilaporkan ke pengawas.</li>
       </ul>
       <button type="button" class="btn btn-primary btn-block" id="pz-retry">Coba sambungkan sekarang</button>
+    </div>
+  </div>
+
+  <!-- Penutup soal: halaman tidak aktif / belum layar penuh -->
+  <div id="lock-ov" class="lock-ov" role="alertdialog" aria-modal="true" aria-labelledby="lk-title" hidden>
+    <div class="lock-card card">
+      <h2 id="lk-title">Soal disembunyikan</h2>
+      <p id="lk-text"></p>
+      <button type="button" class="btn btn-primary btn-block" id="lk-btn">Kembali ke soal</button>
     </div>
   </div>
 
